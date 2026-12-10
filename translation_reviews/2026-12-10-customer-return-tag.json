@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "review_id": "2026-12-10-customer-return-tag",
-  "source": "screenshot review by Claude, 研磨C班 12/4–12/9",
+  "source": "screenshot review by Claude, 研磨C班 12/4–12/9; meanings confirmed by user 2026-12-10",
   "items": [
     {
       "id": "customer-return-subject",
@@ -12,6 +12,120 @@
       "corrected": "@All Pelanggan 佳東 mengembalikan barang karena masalah kualitas. Kebetulan di dalamnya ada 2 bundel material yang kami kemas, dengan TAG di permukaan ujung tertempel terbalik, tetapi pelanggan tidak menyadarinya.",
       "category": "omission",
       "reason": "佳東是客戶（儲位表客戶名），是「退貨回來」的主詞。原譯把名字丟在句首、句子變成無主詞被動句，印尼同事看不出佳東是誰。根因是隱私遮罩只給模型一個沒有類型的代號；程式已改成代號附帶「客戶公司／人名」類型，三家模型共用。"
+    },
+    {
+      "id": "ongoing-review-is-a-report",
+      "src": "zh",
+      "tgt": "id",
+      "source": "@All 我有請人幫忙找一下遞延料，各站再幫忙處理一下，目前待包量少一直檢討放太久的料",
+      "observed": "@All Saya sudah meminta seseorang membantu mencari material yang tertunda. Mohon setiap stasiun juga membantu menanganinya. Saat ini jumlah material yang menunggu dikemas sedikit, jadi terus tinjau material yang sudah terlalu lama disimpan.",
+      "corrected": "@All Saya sudah meminta seseorang membantu mencari material yang tertunda. Mohon setiap stasiun juga membantu menanganinya. Saat ini jumlah material yang menunggu dikemas sedikit, dan pihak atasan terus mengevaluasi material yang sudah terlalu lama disimpan.",
+      "category": "tone",
+      "reason": "使用者確認：「目前待包量少一直檢討放太久的料」是陳述現況——上面一直在檢討放太久的料，不是叫大家去檢討。原譯多加了原文沒有的因果詞 jadi，又把陳述變成命令句。",
+      "rule": {
+        "when": [
+          [
+            "一直"
+          ],
+          [
+            "檢討",
+            "检讨",
+            "追",
+            "催",
+            "盯",
+            "查",
+            "念",
+            "唸",
+            "罵",
+            "骂",
+            "要求"
+          ]
+        ],
+        "regex_any": [
+          "(?:目前|現在|现在|最近|這陣子|这阵子|每天|上面)[^。！!？?\\n]{0,16}?一直(?:在)?(?:檢討|检讨|追|催|盯|查|念|唸|罵|骂|要求)"
+        ],
+        "unless": [
+          "請一直",
+          "请一直",
+          "麻煩一直",
+          "麻烦一直",
+          "幫忙一直",
+          "帮忙一直",
+          "要一直",
+          "記得一直",
+          "记得一直"
+        ],
+        "directions": [
+          "zh-id"
+        ],
+        "title": "「（現況）…一直檢討／追／催」是陳述上面持續在做的事，不是命令",
+        "context": [
+          "描述現況的句子裡，省略主詞的「一直＋檢討／追／催／盯／要求」＝主管或上面持續在做這件事，是在報告狀況，不是叫讀者去做。",
+          "保留陳述語氣：主詞省略時補 pihak atasan，或用 terus dievaluasi 這類被動；不要譯成 tolong／harap／terus tinjau 等命令句。",
+          "原文沒有因果連接詞時，不要自己加 jadi／sehingga／maka／karena itu；兩個並列的現況用 dan 連接。"
+        ],
+        "forbidden": [
+          "jadi terus tinjau",
+          "jadi terus periksa",
+          "sehingga terus tinjau",
+          "jadi terus evaluasi"
+        ]
+      }
+    },
+    {
+      "id": "hour-range-intake-window",
+      "src": "zh",
+      "tgt": "id",
+      "source": "包裝量再幫忙壓制一下，四點下班留20噸給我16~20入",
+      "observed": "Jumlah pengemasan tolong dikurangi lagi. Saat pulang pukul 4, sisakan 20 ton untuk saya dan masukkan 16–20 ton.",
+      "corrected": "Jumlah pengemasan tolong ditahan lagi. Saat pulang pukul 4, sisakan 20 ton untuk saya, untuk dicatat masuk gudang antara pukul 16.00–20.00.",
+      "category": "number_unit",
+      "reason": "使用者確認：「16~20入」是 16 點到 20 點之間入庫（時段），不是入庫 16～20 噸。兩端都在 0–24、後面直接接「入」、句中有鐘點／下班線索時是時段；數量會寫噸／把，或寫成「入到N」。",
+      "rule": {
+        "when": [
+          [
+            "點",
+            "点",
+            "下班",
+            "上班",
+            "交班",
+            "中班",
+            "早班",
+            "夜班",
+            "晚班"
+          ],
+          [
+            "入"
+          ]
+        ],
+        "regex_any": [
+          "(?<![\\d.:：/])(?:[01]?\\d|2[0-4])\\s*[~～〜\\-－–到至]\\s*(?:[01]?\\d|2[0-4])\\s*(?:點|点)?\\s*(?:再)?入(?:庫|库)?(?![到至\\d])"
+        ],
+        "unless": [
+          "噸入",
+          "吨入",
+          "把入",
+          "支入",
+          "入到"
+        ],
+        "directions": [
+          "zh-id"
+        ],
+        "priority": 210,
+        "title": "「H~H入」在鐘點語境＝在 H 點到 H 點之間入庫（時段）",
+        "context": [
+          "「數字~數字入」兩端都是 0–24 的整數、後面直接接「入」，且句中有點鐘、下班、班別等時間線索時，這是入庫時段：在那個時間區間內入庫，不是入庫數量。",
+          "譯成 dicatat masuk gudang antara pukul H.00–H.00 這種時間區間；不要在這個區間後面加 ton，也不要寫成 masukkan N–N ton。",
+          "同一句裡另外寫明的噸數（例如留多少噸）照原文保留成數量。"
+        ],
+        "forbidden": [
+          "masukkan 16–20 ton",
+          "masukkan 16-20 ton",
+          "16–20 ton",
+          "16-20 ton",
+          "16~20 ton"
+        ]
+      }
     }
   ]
 }
