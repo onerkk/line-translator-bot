@@ -13,3 +13,7 @@ pypdf>=4,<6
 # The release gate also supports installing only requirements.txt + pytest.
 # Keep Lua enabled: reminder tests execute the real Redis atomic scripts.
 fakeredis[lua]==2.37.1
+# fakeredis pins no upper bound on redis-py; redis 8.2.0 (2026-12) changed
+# Redis.__init__ so fakeredis 2.37.1 cannot construct a client. Lock the pair
+# that the release gate last passed with; bump both together, never one alone.
+redis==8.1.0
