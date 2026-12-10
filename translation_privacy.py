@@ -90,7 +90,29 @@ def _normalise_literals(values: Iterable[str]) -> List[str]:
     return out
 
 
-def _collect_matches(text: str, extra_literals: Iterable[str]) -> List[Tuple[int, int, str, str]]:
+# Entity kinds a masked literal can carry.  The provider never sees the value,
+# but it must know what grammatical role the placeholder plays; otherwise an
+# opaque token is dumped beside the sentence instead of acting as its subject
+# or object (screenshot 2026-12-10: 佳東 returned goods -> "佳東 Barang ...").
+NAME_KIND_DESCRIPTIONS: Dict[str, str] = {
+    "customer_name": (
+        "customer company name; when the target language needs it, put the word "
+        "for customer before it so readers know it is a customer"
+    ),
+    "person_name": "person name",
+    "protected_name": "proper name (person or company)",
+    "email": "e-mail address",
+    "phone": "phone number",
+    "identity": "identity number",
+    "labelled_identifier": "identifier value",
+}
+
+
+def _collect_matches(
+    text: str,
+    extra_literals: Iterable[str],
+    literal_kinds: Mapping[str, str] | None = None,
+) -> List[Tuple[int, int, str, str]]:
     matches: List[Tuple[int, int, str, str]] = []
     for category, pattern in (
         ("email", _EMAIL_RE),
@@ -107,10 +129,11 @@ def _collect_matches(text: str, extra_literals: Iterable[str]) -> List[Tuple[int
 
     for literal in _normalise_literals(extra_literals):
         for match in re.finditer(re.escape(literal), text):
-            matches.append((match.start(), match.end(), literal, "protected_name"))
+            kind = (literal_kinds or {}).get(literal) or "protected_name"
+            matches.append((match.start(), match.end(), literal, kind))
 
     for start, end, name in factory_terminology.professional_name_spans(text):
-        matches.append((start, end, name, "protected_name"))
+        matches.append((start, end, name, "person_name"))
 
     # Prefer the longest match at a position, then discard overlaps.  This keeps
     # an entire phone/e-mail token under one placeholder instead of fragmenting it.
@@ -129,6 +152,7 @@ def mask_sensitive_text(
     text: str,
     *,
     extra_literals: Iterable[str] = (),
+    literal_kinds: Mapping[str, str] | None = None,
     enabled: bool | None = None,
 ) -> PrivacyEnvelope:
     """Mask conservative PII patterns and explicitly protected names locally."""
@@ -137,7 +161,7 @@ def mask_sensitive_text(
     if not original or not is_enabled:
         return PrivacyEnvelope(original, original, {}, {})
 
-    matches = _collect_matches(original, extra_literals)
+    matches = _collect_matches(original, extra_literals, literal_kinds)
     if not matches:
         return PrivacyEnvelope(original, original, {}, {})
 
@@ -233,11 +257,20 @@ def mask_known_literals(text: str, envelope: PrivacyEnvelope) -> str:
 def provider_instruction(envelope: PrivacyEnvelope) -> str:
     if not envelope.mapping:
         return ""
-    placeholders = "\n".join(f"- {value}" for value in envelope.mapping)
+    placeholders = "\n".join(
+        f"- {value}: "
+        + NAME_KIND_DESCRIPTIONS.get(
+            envelope.categories.get(value, ""), "private value"
+        )
+        for value in envelope.mapping
+    )
     return (
         "<sensitive_data_placeholders>\n"
         "The server masked private values before this request. Copy every placeholder "
         "exactly wherever it appears; never translate, omit, expand, guess or explain it. "
+        "Each placeholder stands for the kind of value listed beside it: build the "
+        "sentence so the placeholder keeps the same grammatical role it has in the "
+        "source (subject, object, owner), never detached at the start or end. "
         "The server will restore the private values locally after translation.\n"
         + placeholders
         + "\n</sensitive_data_placeholders>"

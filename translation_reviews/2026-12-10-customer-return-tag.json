@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "review_id": "2026-12-10-customer-return-tag",
+  "source": "screenshot review by Claude, 研磨C班 12/4–12/9",
+  "items": [
+    {
+      "id": "customer-return-subject",
+      "src": "zh",
+      "tgt": "id",
+      "source": "@All 佳東因為品質異常退貨回來，裡面剛好有我們包的兩把料端面TAG貼反客戶沒發現。",
+      "observed": "@All 佳東 Barang dikembalikan karena masalah kualitas. Kebetulan di dalamnya ada 2 bundel material yang kami kemas, dengan TAG pada permukaan ujung terpasang terbalik, tetapi pelanggan tidak menyadarinya.",
+      "corrected": "@All Pelanggan 佳東 mengembalikan barang karena masalah kualitas. Kebetulan di dalamnya ada 2 bundel material yang kami kemas, dengan TAG di permukaan ujung tertempel terbalik, tetapi pelanggan tidak menyadarinya.",
+      "category": "omission",
+      "reason": "佳東是客戶（儲位表客戶名），是「退貨回來」的主詞。原譯把名字丟在句首、句子變成無主詞被動句，印尼同事看不出佳東是誰。根因是隱私遮罩只給模型一個沒有類型的代號；程式已改成代號附帶「客戶公司／人名」類型，三家模型共用。"
+    }
+  ]
+}

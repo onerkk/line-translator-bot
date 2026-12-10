@@ -11069,7 +11069,9 @@ def translate_openai(text, src, tgt, strict_no_source_script=False, repair_mode=
             _name for _name in _visible_protected_names if _name in _name_probe
         ]
         _privacy_envelope = translation_privacy_module.mask_sensitive_text(
-            input_text, extra_literals=_visible_protected_names
+            input_text,
+            extra_literals=_visible_protected_names,
+            literal_kinds=protected_name_kinds(_visible_protected_names),
         )
         _mixed_profile = ld_module.analyze_code_switching(
             input_text, src, tgt, protected_literals=_visible_protected_names
@@ -11835,7 +11837,9 @@ def translate_google(text, src, tgt):
         except Exception:
             pass
         privacy_envelope = translation_privacy_module.mask_sensitive_text(
-            text, extra_literals=privacy_names
+            text,
+            extra_literals=privacy_names,
+            literal_kinds=protected_name_kinds(privacy_names),
         )
         protected, placeholders = protect_mentions(privacy_envelope.masked)
         lang_map = {
@@ -12525,6 +12529,31 @@ def collect_visible_protected_names(text):
     found.extend(line_user_names.visible_names(text, _line_user_protected_names()))
     found = factory_terminology_module.identity_literals(found)
     return sorted(set(found), key=lambda name: (-len(name), name))
+
+
+def protected_name_kinds(names):
+    """Map each protected literal to its entity kind for the provider.
+
+    Storage customers are companies, LINE directory names are people; manually
+    added protected names may be either.  The kind travels with the privacy
+    placeholder so every provider (OpenAI, Claude, Gemini) can give the name
+    its real grammatical role without ever seeing the value.
+    """
+    try:
+        customers = set(_storage_protected_names())
+    except Exception:
+        customers = set()
+    try:
+        people = set(_line_user_protected_names())
+    except Exception:
+        people = set()
+    kinds = {}
+    for name in names or ():
+        if name in customers and name not in people:
+            kinds[name] = "customer_name"
+        elif name in people and name not in customers:
+            kinds[name] = "person_name"
+    return kinds
 
 
 def restore_names(text, name_map):
