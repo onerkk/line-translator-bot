@@ -15,7 +15,8 @@ Workflow
    * ``glossary``     → merged into GLOSSARY_LOOKUP before factory_terminology
                         indexes it (soft/hard mode, bidirectional)
    * ``rules``        → factory_knowledge cards (context + examples +
-                        forbidden phrases) retrieved by the knowledge store
+                        forbidden phrases + required target concepts)
+                        retrieved by the knowledge store
 
    Ingestion is idempotent: active_learning dedups identical corrections, the
    glossary never overwrites an existing term unless ``replace`` is true, and
@@ -61,7 +62,7 @@ from typing import Any, Dict, List, Tuple
 
 logger = logging.getLogger(__name__)
 
-TRANSLATION_REVIEWS_BUILD_ID = "2026-10-29.2-review-unless"
+TRANSLATION_REVIEWS_BUILD_ID = "2026-12-11.1-review-require"
 REVIEWS_DIRNAME = "translation_reviews"
 CATEGORIES = ("term", "negation", "number_unit", "station_equipment", "tone", "omission", "other")
 _ID_RE = re.compile(r"[a-z0-9][a-z0-9_.-]{0,78}")
@@ -134,6 +135,10 @@ def validate_bundle(doc: Dict[str, Any], name: str = "bundle") -> Dict[str, Any]
                     re.compile(str(pattern))
                 except re.error as exc:
                     raise ReviewError(where + f" rule.regex_any invalid: {exc}")
+            require = rule.get("require_target_any")
+            if require is not None and not (isinstance(require, list) and require
+                                            and all(str(t).strip() for t in require)):
+                raise ReviewError(where + " rule.require_target_any must be a non-empty list of terms")
     return doc
 
 
@@ -190,6 +195,14 @@ def knowledge_entries(bundles: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
                 entry["match"]["required_regex_any"] = [str(p) for p in rule["regex_any"]]
             if rule.get("forbidden"):
                 entry["forbidden_target_rules"] = [{"phrases": [str(p) for p in rule["forbidden"]]}]
+            if rule.get("require_target_any"):
+                # Optional positive check: a meaning the translation must carry
+                # (e.g. "again" for a 再 typed as 在).  Missing it is reported like
+                # any other knowledge issue, so every provider gets one repair.
+                entry["requirements"] = [{
+                    "target_any": [str(t) for t in rule["require_target_any"]],
+                    "issue": str(rule.get("require_issue") or "required_concept_missing"),
+                }]
             entries.append(entry)
     return entries
 

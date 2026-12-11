@@ -1,0 +1,82 @@
+{
+  "schema_version": 1,
+  "review_id": "2026-12-11-zai-typed-for-again",
+  "source": "screenshot review by Claude, 研磨C班／研磨股印尼群 12/10–12/11",
+  "items": [
+    {
+      "id": "zai-for-again-repeat-warning",
+      "src": "zh",
+      "tgt": "id",
+      "source": "@All 拋光機人員注意‼️每天上班前檢查一下是否有鎖好！如果在被拍照將扣除你們的獎金！",
+      "observed": "@All Perhatian untuk operator mesin polishing‼️ Setiap hari sebelum mulai bekerja, tolong periksa apakah sudah terkunci dengan benar! Jika sampai difoto, bonus kalian akan dipotong!",
+      "corrected": "@All Perhatian untuk operator mesin polishing‼️ Setiap hari sebelum mulai bekerja, tolong periksa apakah sudah terkunci dengan benar! Jika difoto lagi, bonus kalian akan dipotong!",
+      "category": "omission",
+      "reason": "「如果在被拍照」是「如果再被拍照」的錯字（在／再是中文最常見的打字錯誤）。原意是之前已經被拍過，再被拍就扣獎金；原譯漏掉「再」，警告的前因不見了。",
+      "rule": {
+        "when": [
+          [
+            "在"
+          ]
+        ],
+        "regex_any": [
+          "(?:如果|若|要是|萬一|万一|下次|下回|不要|別|别|不可以?|不能|千萬|千万|不准)在被",
+          "(?:不要|別|别|不可以?|不能|千萬|千万|不准)在(?:犯|發生|发生|忘記|忘记|忘了|遲到|迟到|出現|出现|弄錯|弄错|搞錯|搞错|讓|让)"
+        ],
+        "unless": [
+          "正在被",
+          "現在被",
+          "现在被",
+          "在被拍照時",
+          "在被拍照时"
+        ],
+        "directions": [
+          "zh-id"
+        ],
+        "priority": 215,
+        "title": "條件句／禁止句裡的「在被、不要在犯」是「再」的錯字＝又一次",
+        "context": [
+          "在「如果、若、萬一、下次、不要、別、不能」後面緊接「在被…」或「在犯／在發生／在忘記／在遲到」時，這個「在」幾乎都是「再」打錯：意思是又一次、重犯，不是「正在」或地點。",
+          "譯文要保留「又一次」：用 lagi、terulang 或 sekali lagi；這類句子是對已經發生過的事提出警告，不要譯成第一次發生的假設。"
+        ],
+        "require_target_any": [
+          "lagi",
+          "terulang",
+          "kembali",
+          "mengulangi"
+        ],
+        "require_issue": "repeat_meaning_missing"
+      }
+    },
+    {
+      "id": "zai-for-again-polite-request",
+      "src": "zh",
+      "tgt": "id",
+      "source": "在麻煩大家空檔幫忙整理一下料架",
+      "observed": "Di saat luang, tolong semua bantu rapikan rak material.",
+      "corrected": "Sekali lagi mohon bantuan semuanya, saat ada waktu luang tolong rapikan rak material.",
+      "category": "tone",
+      "reason": "句首或子句開頭的「在麻煩」是「再麻煩」的錯字：再一次請託，不是地點或時間。與上一項同屬在／再錯字，寫成同一套規則一起學。（本項例句是依同類錯字構造的句子，不是截圖原文。）",
+      "rule": {
+        "when": [
+          [
+            "在麻煩",
+            "在麻烦",
+            "在拜託",
+            "在拜托"
+          ]
+        ],
+        "regex_any": [
+          "(?:^|[，,。！!？?\\s、~～：:@])在(?:麻煩|麻烦|拜託|拜托)"
+        ],
+        "directions": [
+          "zh-id"
+        ],
+        "priority": 205,
+        "title": "子句開頭的「在麻煩／在拜託」是「再麻煩」＝再一次請託",
+        "context": [
+          "子句開頭的「在麻煩、在拜託」是「再麻煩、再拜託」打錯，表示再次請託；譯成 mohon bantuan lagi 或 sekali lagi mohon，不要譯成表示地點或時間的 di／saat。"
+        ]
+      }
+    }
+  ]
+}
