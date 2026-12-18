@@ -12,6 +12,7 @@ from work_order_query import _resolve_storage, extract_work_order_info
 
 
 STORAGE = json.loads(Path(__file__).with_name("storage_data.json").read_text(encoding="utf-8"))
+REFERENCE = json.loads(Path(__file__).with_name("storage_reference.json").read_text(encoding="utf-8"))
 
 
 def test_photo_five_explicit_length_finds_customer_storage_area():
@@ -31,7 +32,8 @@ def test_three_band_customer_rules_cover_boundaries_without_overlap():
     three_band = {customer: rows for customer, rows in STORAGE.items()
                   if len(rows) == 3 and rows[1][0] == ">3200<=4200"
                   and rows[2][0] == ">4200"}
-    assert len(three_band) == 390
+    assert sum(len(rows) == 3 for rows in REFERENCE.values()) == 390
+    assert len(three_band) == 391
     for customer, rows in three_band.items():
         assert [row[0] for row in rows] == ["<=3200", ">3200<=4200", ">4200"]
         for low, high, area in (
@@ -87,8 +89,13 @@ def test_storage_source_multiple_area_cells_remain_in_display_order():
 
 
 def test_storage_source_customer_and_rows_are_complete():
-    assert len(STORAGE) == 398
-    assert sum(map(len, STORAGE.values())) == 1204  # 1212 Excel data rows - 3 unnamed - 5 without storage
+    # The admin update f2f546f added one customer to the original Excel import.
+    assert len(REFERENCE) == 398
+    assert sum(map(len, REFERENCE.values())) == 1204  # 1212 Excel data rows - 3 unnamed - 5 without storage
+    assert len(STORAGE) == 399
+    assert sum(map(len, STORAGE.values())) == 1207
+    assert set(STORAGE) == set(REFERENCE) | {"鷹新"}
+    assert STORAGE["鷹新"] == [["<=3200", "EH79"], [">3200<=4200", "EH78"], [">4200", "EG38"]]
     assert "" not in STORAGE
     assert all(rule in {"<=3200", ">3200<=4200", ">4200"}
                for rows in STORAGE.values() for rule, _area in rows)

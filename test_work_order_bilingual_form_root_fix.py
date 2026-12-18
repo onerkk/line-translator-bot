@@ -37,9 +37,12 @@ def test_new_reference_uses_uploaded_storage_data():
     assert analysis["is_work_order"] is True
     assert analysis["customer"] == "大成"
     assert app.detect_work_order(SAMPLE_OCR) == "大成"
-    assert {area for _length, area in app.STORAGE_LOOKUP["大成"]} == {"EH32"}
+    assert app.STORAGE_LOOKUP["大成"] == [["<=3200", "EH32"], [">3200<=4200", "EC48"], [">4200", "EC48"]]
     reply = app.format_storage_for_work_order(analysis["customer"])
-    assert "客戶：大成" in reply and "EH32" in reply
+    assert "客戶：大成" in reply
+    assert [line for line in reply.splitlines() if " → " in line] == [
+        "3200以下（含） → EH32", "3200～4200 → EC48", "超過4200 → EC48",
+    ]
     assert "Nama" not in reply and "7J846310" not in reply
 
 
