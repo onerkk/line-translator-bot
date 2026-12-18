@@ -12,6 +12,16 @@ from __future__ import annotations
 import re
 from typing import Any
 
+import factory_chat_wording
+import factory_grinding_pass
+import factory_quality_relations
+
+
+# The same modules supply generation hints, local repairs and raw-candidate
+# diagnostics. Validation alone must never turn a bad stored candidate into a hit.
+_RULES = (factory_chat_wording, factory_grinding_pass, factory_quality_relations)
+BUILD_ID = tuple(rule.BUILD_ID for rule in _RULES)
+
 
 _LEADING_BROADCAST = re.compile(r"^\s*@all(?=$|[\s，,。:：!！?？\u3400-\u9fff])", re.I)
 _AUDIT_SOURCE = re.compile(r"外(?:部)?稽(?:核)?(?:人員|人员)?|外部(?:稽核|稽查|審核|审核)(?:人員|人员)?")
@@ -51,7 +61,7 @@ def source_facts(source: Any, src_lang: str, tgt_lang: str) -> dict[str, bool]:
 
 def build_prompt(source: Any, src_lang: str, tgt_lang: str) -> str:
     facts = source_facts(source, src_lang, tgt_lang)
-    lines = []
+    lines = [hint for rule in _RULES for hint in rule.hints(source, src_lang, tgt_lang)]
     if facts.get("broadcast"):
         lines.append("@All is a LINE broadcast addressee. Copy it literally, then start the message; "
                      "do not make @All a participant coordinated with the next noun by dan/and.")
@@ -76,13 +86,12 @@ def build_prompt(source: Any, src_lang: str, tgt_lang: str) -> str:
 
 
 def canonicalize(source: Any, candidate: Any, src_lang: str, tgt_lang: str) -> str:
-    """Repair only a source-unsupported coordination of @All with auditors.
-
-    No new sentence, fact, negation, role, or instruction is generated here.
-    The generic broadcast addressee is protected separately by immutable-span
-    handling; this narrowly removes an invented connector/extra-people suffix.
-    """
+    """Correct recognized shop-floor relations and unsupported @All coordination."""
     result = str(candidate or "")
+    if not result.strip():
+        return result
+    for rule in _RULES:
+        result = rule.repair(source, result, src_lang, tgt_lang)
     facts = source_facts(source, src_lang, tgt_lang)
     if not (facts.get("broadcast") and facts.get("external_audit")):
         return result
@@ -104,7 +113,7 @@ def translation_issues(source: Any, candidate: Any, src_lang: str, tgt_lang: str
     """Local diagnostics control learning admission; delivery stays available."""
     facts = source_facts(source, src_lang, tgt_lang)
     text = str(candidate or "")
-    issues = []
+    issues = [issue for rule in _RULES for issue in rule.issues(source, text, src_lang, tgt_lang)]
     if facts.get("external_audit") and not _AUDIT_ID.search(text):
         issues.append("factory_chat_notice:external_auditors_missing")
     if facts.get("no_other_auditors") and _OTHER_ID.search(text):

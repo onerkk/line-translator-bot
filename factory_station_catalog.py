@@ -74,7 +74,7 @@ FACTORY_STATION_ALIAS_RULES = tuple(catalog().get("aliases", ()))
 _NUMBER = re.compile(r"(?<![A-Za-z0-9_.])\d+(?![A-Za-z0-9_]|\.\d)")
 _UNITS = re.compile(
     r"^\s*(?:支|件|把|捆|台|個|个|頂|顶|人|箱|包|袋|批|噸|吨|公斤|公克|米|公分|毫米|秒|分(?:鐘|钟)?|小時|小时|天|度|%|℃|"
-    r"(?:buah|batang|potong|bundel|bendel|ikat|ikatan|unit|pcs|orang|ton|kg|g|t|gr(?:am)?|mm|cm|m|meter|menit|detik|jam|hari|rpm)\b)", re.I)
+    r"(?:buah|batang|potong|bungkus|bundel|bendel|ikat|ikatan|unit|pcs|orang|ton|kg|g|t|gr(?:am)?|mm|cm|m|meter|menit|detik|jam|hari|rpm)\b)", re.I)
 _QUANTITY_LABEL = re.compile(
     r"(?:數量|数量|總數|总数|重量|長度|长度|直徑|直径|速度|金額|金额)\s*(?:為|为|是|[:：=])?\s*$|"
     r"\b(?:jumlah|sebanyak|sejumlah|berjumlah|berat|panjang|diameter|kecepatan|harga)"
@@ -93,7 +93,7 @@ _VERBS = {
         "release": r"\b(?:di-?release|me-?release|release|rilis|dirilis|merilis|posting)\b",
     },
 }
-_STATION_ID = r"(?:pihak\s+)?(?:(?:stasiun|station|pos|bagian)(?:\s+(?:inspeksi|pemeriksaan|peeling|grinding|polishing))?\s*)?"
+_STATION_ID = r"(?:(?:pihak|tim|petugas)\s+)?(?:(?:stasiun|station|pos|bagian)(?:\s+(?:inspeksi|pemeriksaan|peeling|grinding|polishing|packing))?\s*)?"
 _OTHER_ID_LABEL = re.compile(
     r"(?:工單|工单|訂單|订单|料號|料号|爐號|炉号|批號|批号|型號|型号|規格|规格)\s*[:：#]?\s*$|"
     r"\b(?:work\s*order|order|wo|heat|batch|jenis|tipe|type|model|kode\s+(?:material|produk))\s*(?:no\.?\s*)?[:#]?\s*$", re.I)
@@ -123,6 +123,23 @@ _BA_COUNT_CUE = re.compile(
     r"各有|[约約有領领收]|[這这那每第])\s*(?:為|为|是|[:：=])?\s*$")
 _STATION_NUMBERS = frozenset(str(row["no"]) for row in STATION_NAMES.values() if row["no"] is not None) | frozenset(
     str(row["station"]) for row in STATION_CODES.values())
+
+
+def is_station_code(code):
+    """Membership alone is insufficient without station syntax in the caller."""
+    stat = _PATH.stat()
+    return str(code) in _number_index(str(_PATH), stat.st_mtime_ns, stat.st_size)
+
+
+def is_packing_station_suffix(text, start, end):
+    """490包裝站 is a station label. 490包, 490包裝袋 and count fields are not."""
+    before = text[max(0, start - 48):start]
+    label = re.match(r"\s*包[裝装]站", text[end:])
+    release = (re.search(r"放行(?:[資资]料)?(?:到|至|給|给)\s*$", before)
+               and re.match(r"\s*包[裝装](?=$|[，,。.!！?？\s])", text[end:]))
+    return bool((label or release) and is_station_code(text[start:end])
+                and not (_QUANTITY_LABEL.search(before) or _OTHER_ID_LABEL.search(before)
+                         or re.search(r"(?:[總总]共|[總总合]計|[數数]量|一共|共|剩下?|[約约])\s*$", before)))
 
 
 def ba_antecedent(source):
@@ -177,6 +194,8 @@ def number_ba_role(text, start, end, antecedent=""):
 
 def _is_value(text, start, end, antecedent=""):
     before, after = text[max(0, start-48):start], text[end:end+32]
+    if "包" in after and is_packing_station_suffix(text, start, end):
+        return False
     ba_role = number_ba_role(text, start, end, antecedent) if "把" in after else ""
     if ba_role in ("actor", "unresolved") and not _OTHER_ID_LABEL.search(before):
         return False
@@ -198,7 +217,11 @@ def _role(text, start, end, lang, antecedent=""):
                 if re.search(verb, predicate):
                     return "actor", event
             return "identifier", ""
-        if re.search(r"(?:給|给|送(?:到|去|至|往)?|移至|轉(?:到|至)|轉交|转交|交(?:到|給|给)|放行(?:資料|资料)?(?:到|至))\s*$", left):
+        if (not re.search(r"(?:向|跟|給|给|請示)\s*$", left) and
+                re.match(r"\s*(?:(?:[檢检][驗验]|品管)?站)?\s*(?:那[邊边]|的人)?"
+                         r"(?:可能|[會会]|已[經经]?|不|[沒没])*(?:提|通|上)[報报]", right)):
+            return "actor", "report"
+        if re.search(r"(?:向|給|给|送(?:到|去|至|往)?|移至|轉(?:到|至)|轉交|转交|交(?:到|給|给)|放行(?:資料|资料)?(?:到|至))\s*$", left):
             return "destination", ""
         if re.search(r"(?:在|位於|位于)\s*$", left):
             return "location", ""
@@ -209,6 +232,8 @@ def _role(text, start, end, lang, antecedent=""):
                 return "actor", event
         if re.search(r"(?:站(?:別|别|號|号)?|檢驗站|检验站)\s*$", left) or re.match(r"\s*(?:(?:檢驗|检验)?站)", right):
             return "identifier", ""
+        if is_packing_station_suffix(text, start, end):
+            return "identifier", ""
         # 2026-10-29: chat drops 站 after a catalog code ("452的料麻煩安排生產",
         # parallel to "在422站料"). Code + 的 + material noun is the material
         # sitting at that station; quantities never reach here (_is_value).
@@ -216,6 +241,9 @@ def _role(text, start, end, lang, antecedent=""):
                 and not re.search(r"(?:總共|总共|總計|总计|一共|共|大約|大约|約|约|剩下?|還有|还有|超過|超过|不到)\s*$", left)):
             return "location", ""
     elif lang == "id":
+        if (re.search(r"\bdi\s*laporkan\s+(?:oleh\s+)?" + _STATION_ID + r"$", left, re.I)
+                or re.match(r"\s+(?:(?:bisa|mungkin|dapat|akan|sudah|telah|tidak|belum)\s+)*melaporkan(?:nya)?\b", right, re.I)):
+            return "actor", "report"
         if re.search(r"\b(?:ke|kepada|untuk)\s+" + _STATION_ID + r"$", left, re.I):
             return "destination", ""
         if re.search(r"\b(?:di|pada|dari)\s+" + _STATION_ID + r"$", left, re.I):
@@ -230,7 +258,7 @@ def _role(text, start, end, lang, antecedent=""):
                 return "actor", event
         if re.search(r"\boleh\s+" + _STATION_ID + r"$", left, re.I):
             return "actor", ""
-        if re.search(r"\b(?:stasiun|station|pos)\s+(?:inspeksi\s+|pemeriksaan\s+)?$", left, re.I):
+        if re.search(r"\b(?:stasiun|station|pos)\s+(?:inspeksi\s+|pemeriksaan\s+|packing\s+)?$", left, re.I):
             return "identifier", ""
         if re.search(r"\b(?:pihak|orang|petugas|operator|tim)\s+$", left, re.I) or re.match(
                 r"^\s+(?:sudah|telah|belum|akan|harus|sedang)\b", right, re.I):

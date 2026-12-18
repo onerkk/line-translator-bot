@@ -11763,6 +11763,9 @@ def translate_openai(text, src, tgt, strict_no_source_script=False, repair_mode=
                 result = post_fix_factory_zh_to_id(text, result)
                 result = enforce_translation_semantic_contract(getattr(_tl, 'semantic_contract', None) or build_translation_semantic_contract(text, src, tgt), text, result)
             result = restore_customers(result, cust_placeholders)
+        # Only after the identity/glossary placeholders are restored. Keep
+        # generated_candidate above as the raw evidence for the learning gate.
+        result = tqg_module.chat_notice_semantics.canonicalize(text, result, src, tgt)
         # ═══ v3.17 雙API根治(2026-06-10) ═══
         # 原 v3.2-0426d Batch B blocking round-trip 反譯已移出主路徑。
         # 真相:double_check_mode="smart" 讓「每句 >30 字」的訊息在回 LINE 前
@@ -12529,6 +12532,15 @@ def collect_visible_protected_names(text):
     found.extend(line_user_names.visible_names(text, _line_user_protected_names()))
     found = factory_terminology_module.identity_literals(found)
     return sorted(set(found), key=lambda name: (-len(name), name))
+
+
+def _chat_mention_alias(prefix, alias):
+    # LINE may mark the full display name, or just its Latin part.
+    return ((prefix + alias) in (getattr(_tl, "line_mentions", None) or ())
+            or alias in collect_visible_protected_names(alias))
+
+
+translation_mentions.register_alias_lookup(_chat_mention_alias)
 
 
 def protected_name_kinds(names):

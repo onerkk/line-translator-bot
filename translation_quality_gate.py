@@ -1138,6 +1138,9 @@ def _target_zh_language_purity_issues(
     for token, start, end in _latin_tokens(candidate):
         upper = token.upper()
         folded = token.casefold()
+        if (upper == "U" and str(src_lang).lower().startswith("id")
+                and chat_notice_semantics.factory_chat_wording.is_rack_label(source, candidate, start)):
+            continue
         if upper in allowed or _looks_like_technical_identifier(token):
             continue
         if _probable_source_proper_name(token, source, src_lang):
@@ -1313,7 +1316,8 @@ def normalize_indonesian_factory_register(
     They are deliberately conservative and touch only target fragments whose
     meaning is demonstrably wrong or non-standard in this plant.
     """
-    result = (candidate or "").strip()
+    # Also used by standalone document/visible/last-resort delivery paths.
+    result = chat_notice_semantics.canonicalize(source, (candidate or "").strip(), src_lang, tgt_lang)
     if not result:
         return result
     if not str(src_lang or "").lower().startswith("zh"):
@@ -2017,6 +2021,7 @@ def validate_translation(
         glossary_pairs=tuple(tuple(pair) for pair in glossary_pairs),
         require_paragraph_fidelity=bool(require_paragraph_fidelity),
         station_policy=(factory_station_catalog.fingerprint(), factory_station_catalog.ba_antecedent(source)),
+        chat_policy=chat_notice_semantics.factory_chat_wording.validation_scope(source),
         entity_policy=tuple((fact["source"], fact["kind"], tuple(fact["targets"]),
                              tuple(terminology_module.source_aliases(fact["row"])))
                             for fact in terminology_module.factory_entity_facts(source, src_lang)),
@@ -2026,7 +2031,7 @@ def validate_translation(
 @memoize
 def _validate_normalized_translation(
     source, candidate, src_lang, tgt_lang, *, immutable_literals,
-    glossary_pairs, require_paragraph_fidelity, entity_policy, station_policy,
+    glossary_pairs, require_paragraph_fidelity, entity_policy, station_policy, chat_policy,
 ):
     # The full source, candidate, glossary and fidelity policy are the key.
     # Restoration/decoration or an edited glossary necessarily revalidates.
@@ -2218,6 +2223,8 @@ def _validate_protected_candidate(
     # skipped here because placeholder identity was already checked exactly.
     restored_source = restore_immutable_spans(protected_source, mapping)
     restored_candidate = restore_immutable_spans(candidate, mapping)
+    restored_candidate = chat_notice_semantics.canonicalize(
+        restored_source, restored_candidate, src_lang, tgt_lang)
     base = validate_translation(
         restored_source,
         restored_candidate,

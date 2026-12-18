@@ -701,7 +701,8 @@ def build_source_frame(source: str, src_lang: str, tgt_lang: str) -> Dict[str, A
     )
     flags["pending_system_record"] = _search_any(compact, (
         r"(?:帳|账)(?:務|务)?(?:資料|资料)?(?:還|还|尚)?(?:沒|没|未)(?:來|来|到|進|进)",
-        r"(?:系統|系统)?(?:帳務|账务|資料|资料).{0,6}(?:還|还|尚)?(?:沒|没|未)(?:進|进|到|來|来)",
+        # A new clause can switch subjects (資料在422，料還沒到).
+        r"(?:系統|系统)?(?:帳務|账务|資料|资料)[^,，。；;？！!?\n]{0,6}(?:還|还|尚)?(?:沒|没|未)(?:進|进|到|來|来)",
         r"(?:還|还|尚)?(?:沒|没|未)(?:進|进)(?:系統|系统)",
     ))
     flags["clear_marking"] = _search_any(compact, (

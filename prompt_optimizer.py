@@ -637,7 +637,7 @@ def compile_translation_prompt(
             src_lang, tgt_lang, tone_instruction, variant))) if configured_style else 0)
         semantic_block = ("<semantic_contract>" + semantic_contract + "</semantic_contract>") if semantic_contract else ""
         required_blocks = []
-        for name in ("implicit_quantity_units", "factory_acceptance_boundary", "source_bound_context",
+        for name in ("implicit_quantity_units", "factory_acceptance_boundary", "factory_chat_notice", "source_bound_context",
                      "source_terminology", "factory_terminology", "factory_organization_terms", "factory_station_catalog",
                      "translation_reference_context", "learned_translation_policy", "continuous_learning_risk"):
             content = _tag(original, name)

@@ -28,6 +28,7 @@ import factory_message_semantics as fmr_module
 import factory_terminology as terminology_module
 import factory_reported_event_semantics as reported_event_semantics
 import factory_chat_operation_semantics as chat_operations
+import factory_chat_notice_semantics as chat_notices
 import translation_alignment
 import factory_station_catalog
 
@@ -249,6 +250,7 @@ class FactoryTranslationGuard:
             "order_semantics_build": fmr_module.order_semantics.BUILD_ID,
             "source_alignment_build": translation_alignment.BUILD_ID,
             "chat_operations_build": chat_operations.BUILD_ID,
+            "chat_notices_build": chat_notices.BUILD_ID,
             "regression": regression,
             "knowledge": knowledge_doc,
         }
@@ -442,6 +444,7 @@ class FactoryTranslationGuard:
         matched_ids = tuple(str(card.get("id") or "") for card in cards if card.get("id"))
         _ok, knowledge_issues = self._knowledge.validate_translation(cards, source_text, target_text)
         issues: List[str] = list(knowledge_issues or [])
+        issues.extend(chat_notices.translation_issues(source_text, target_text, _lang(src), _lang(tgt)))
         modifier_contract = translation_alignment.build_contract(source_text, src, tgt)
         issues.extend(translation_alignment.translation_issues(modifier_contract, target_text))
         issues.extend(terminology_module.packaging_translation_issues(source_text, target_text, _lang(src), _lang(tgt)))

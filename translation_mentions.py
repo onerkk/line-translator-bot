@@ -13,14 +13,30 @@ bisa bocor boleh book buat buka bukan butuh by can capek cek cepat cuti dalam da
 datang dengan di dia dilarang dipahami diperhatikan ditandai do dong for from gak ganti
 gimana gudang habis harap harus has hati have if in informasi ini is it itu izin jangan
 jika juga kalau kami karena kasih keluar kemarin kerja kipas kirim kita kolom lagi
-lantai lembur libur lihat macet maka masih masuk material mau may memahami menggunakan
+lantai lembur libur lihat maaf macet maka masih masuk material mau may memahami menggunakan
 menjaga mereka mesin minta mohon must nanti no not of oli on only operator or order pada
 pakai pake panggil pasang pekerja pelindung pergi perlu pipa please pompa produk
 produksi proses pulang rusak saat sakit salah sampai saya sebelum sedang sekarang selalu
-selesai semua sesuai setiap should siap stok sudah supaya suruh tapi terima terkait
+segera selesai semua sesuai setiap should siap stok sudah supaya suruh tadi tapi terima terkait
 tersebut that the this tidak to tolong tunggu tutup udah untuk use wajib with without
 work worker yang you
 """.split())
+
+_alias_lookup = None
+
+
+def register_alias_lookup(lookup):
+    """Use the live directory without importing the webhook application."""
+    global _alias_lookup
+    _alias_lookup = lookup
+
+
+def leading_alias(prefix, text):
+    """A CJK alias after a mention must be known and separated from the message."""
+    match = re.match(r"([\u3400-\u9fff]{2,8})[ \t]+(?=\S)", text)
+    if match and _alias_lookup and _alias_lookup(prefix, match[1]):
+        return match[0]
+    return ""
 
 
 def extract_mentions(text):

@@ -199,16 +199,15 @@ def _parse_number(token: str, *, half: bool = False) -> Decimal | None:
     return Decimal(integer) if integer is not None else None
 
 
-def _looks_like_packaging_verb(text: str, match: re.Match[str]) -> bool:
-    """Exclude 包 used as a verb, e.g. 包2把 / 包兩件 / 包裝.
-
-    The quantity regex starts at the numeral, so this check mainly protects
-    malformed or overlapping constructs and makes the intended distinction
-    explicit for future classifier additions.
-    """
+def _non_classifier_bao(text: str, match: re.Match[str]) -> bool:
+    """Exclude a packing station label or verb, retaining genuine counts."""
     classifier = match.group("classifier") or match.group("half_cls") or ""
     if classifier != "包":
         return False
+    # Number identity alone cannot distinguish a station from a package
+    # count. Use the same occurrence-level evidence as the station parser.
+    if match.group("number") and stations.is_packing_station_suffix(text, *match.span("number")):
+        return True
     start = match.start()
     left = text[max(0, start - 2):start]
     return bool(re.search(r"(?:要|需|先|再|幫|帮)?包$", left))
@@ -257,7 +256,7 @@ def _build_frame(source, antecedent):
                 and match.group("each_cls") in {"個", "个"}
                 and text[end:end + 1] == "人"):
             continue
-        if mode == "cardinal" and _looks_like_packaging_verb(text, match):
+        if mode == "cardinal" and _non_classifier_bao(text, match):
             continue
         if mode == "cardinal" and match.group("classifier") == "把":
             role = stations.number_ba_role(text, start, match.end("number"), antecedent)
@@ -523,8 +522,17 @@ def validate_translation(frame: Mapping[str, Any], candidate: Any) -> Tuple[bool
         elif len(occurrences) == counted:
             issues.append(f"quantity_semantics:actor_number_missing:{actor}")
 
+    has_package = any(atom.get("category") == "package" for atom in atoms.values())
+    # Do not let the optional adjective gap match '490 menerima 3 bungkus'
+    # starting inside 'stasiun packing 490'. Mask just the station occurrence
+    # before matching, preserving offsets even if the true count is also 490.
+    package_target = target
+    if has_package:
+        for row in stations.station_facts(target, "id"):
+            start, end = row["start"], row["end"]
+            package_target = package_target[:start] + "|" * (end - start) + package_target[end:]
     for atom_id, atom in atoms.items():
-        span = _find_atom(target, atom)
+        span = _find_atom(package_target if atom.get("category") == "package" else target, atom)
         if span is None:
             issues.append(
                 f"quantity_semantics:atom_missing:{atom_id}:{atom.get('value')}:{atom.get('canonical_id')}"
@@ -536,7 +544,6 @@ def validate_translation(frame: Mapping[str, Any], candidate: Any) -> Tuple[bool
     # Classifier collision checks catch the exact family of error where 包 is
     # rendered as bundel.  They are source-conditioned so a genuine 把/捆 elsewhere
     # in the same message remains valid.
-    has_package = any(atom.get("category") == "package" for atom in atoms.values())
     has_bundle = any(atom.get("category") == "material_bundle" for atom in atoms.values())
     if has_package and not has_bundle and re.search(r"\b(?:bundel|bendel|ikat|ikatan)\b", low):
         issues.append("quantity_semantics:package_mistranslated_as_bundle")
