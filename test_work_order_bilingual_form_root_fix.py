@@ -5,6 +5,8 @@ that a live vision provider returned them. The original photo is retained at
 tests/fixtures/work_order_20260906.jpg for deployment-side OCR acceptance.
 """
 
+import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -32,16 +34,23 @@ NAMES = {"大成": [[">4200", "EH32"]], "HAKUDO": [["<=3200", "EG14"]],
          "ALCONIX JP": [["<=3200", "EG14"]], "B&B": [["<=3200", "EH28"]]}
 
 
-def test_new_reference_uses_uploaded_storage_data():
-    analysis = app.analyze_work_order(SAMPLE_OCR)
+@pytest.mark.parametrize("customer", ["大成", "西邁金屬", "域鑫科技"])
+def test_new_reference_uses_uploaded_storage_data(customer):
+    # Exercise both repeated areas and distinct areas across all three bands.
+    sample = SAMPLE_OCR.replace("大成", customer)
+    analysis = app.analyze_work_order(sample)
     assert analysis["is_work_order"] is True
-    assert analysis["customer"] == "大成"
-    assert app.detect_work_order(SAMPLE_OCR) == "大成"
-    assert app.STORAGE_LOOKUP["大成"] == [["<=3200", "EH32"], [">3200<=4200", "EC48"], [">4200", "EC48"]]
+    assert analysis["customer"] == customer
+    assert app.detect_work_order(sample) == customer
+    uploaded = json.loads(Path(__file__).with_name("storage_data.json").read_text(encoding="utf-8"))[customer]
+    assert [rule for rule, _ in uploaded] == ["<=3200", ">3200<=4200", ">4200"]
+    assert app.STORAGE_LOOKUP[customer] == uploaded
     reply = app.format_storage_for_work_order(analysis["customer"])
-    assert "客戶：大成" in reply
+    assert f"客戶：{customer}" in reply
     assert [line for line in reply.splitlines() if " → " in line] == [
-        "3200以下（含） → EH32", "3200～4200 → EC48", "超過4200 → EC48",
+        f"3200以下（含） → {uploaded[0][1]}",
+        f"3200～4200 → {uploaded[1][1]}",
+        f"超過4200 → {uploaded[2][1]}",
     ]
     assert "Nama" not in reply and "7J846310" not in reply
 

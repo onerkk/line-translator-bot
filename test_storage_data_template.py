@@ -29,11 +29,10 @@ def test_photo_five_explicit_length_finds_customer_storage_area():
 
 
 def test_three_band_customer_rules_cover_boundaries_without_overlap():
-    three_band = {customer: rows for customer, rows in STORAGE.items()
-                  if len(rows) == 3 and rows[1][0] == ">3200<=4200"
-                  and rows[2][0] == ">4200"}
-    assert sum(len(rows) == 3 for rows in REFERENCE.values()) == 390
-    assert len(three_band) == 391
+    three_band = {customer: rows for customer, rows in STORAGE.items() if len(rows) == 3}
+    original = {customer for customer, rows in REFERENCE.items() if len(rows) == 3}
+    assert len(original) == 390
+    assert set(three_band) == original | {"鷹新", "域鑫科技"}
     for customer, rows in three_band.items():
         assert [row[0] for row in rows] == ["<=3200", ">3200<=4200", ">4200"]
         for low, high, area in (
@@ -73,7 +72,10 @@ def test_storage_without_confirmed_length_mapping_stays_unresolved():
     assert _resolve_storage("NMSK", (Decimal("2500"), Decimal("2550")), STORAGE)["area"] == "EH28"
     assert _resolve_storage("鉅豐", (Decimal("2500"), Decimal("2550")), STORAGE)["area"] == "EH79"
     assert _resolve_storage("不存在的客戶", (Decimal("2500"), Decimal("2550")), STORAGE)["status"] == "unknown_customer"
-    assert _resolve_storage("域鑫科技", (Decimal("2500"), Decimal("2550")), STORAGE)["status"] == "unmapped_length"
+    # The workbook has only the long band. The admin later supplied both shorter bands.
+    short = (Decimal("2500"), Decimal("2550"))
+    assert _resolve_storage("域鑫科技", short, REFERENCE)["status"] == "unmapped_length"
+    assert _resolve_storage("域鑫科技", short, STORAGE) == {"status": "ok", "area": "EH79", "customer": "域鑫科技"}
     assert _resolve_storage("NMSK", (Decimal("3500"), Decimal("3550")), STORAGE)["status"] == "unmapped_length"
     assert _resolve_storage("鉅豐", (Decimal("3500"), Decimal("3550")), STORAGE)["status"] == "unmapped_length"
     assert _resolve_storage("方鉦", None, STORAGE)["status"] == "unknown_length"
@@ -89,16 +91,19 @@ def test_storage_source_multiple_area_cells_remain_in_display_order():
 
 
 def test_storage_source_customer_and_rows_are_complete():
-    # The admin update f2f546f added one customer to the original Excel import.
     assert len(REFERENCE) == 398
     assert sum(map(len, REFERENCE.values())) == 1204  # 1212 Excel data rows - 3 unnamed - 5 without storage
-    assert len(STORAGE) == 399
-    assert sum(map(len, STORAGE.values())) == 1207
-    assert set(STORAGE) == set(REFERENCE) | {"鷹新"}
+    assert "鷹新" not in REFERENCE
+    assert REFERENCE["域鑫科技"] == [[">4200", "EC40"]]
+
+    # Check every customer's row count so additions cannot mask missing workbook rows.
+    expected_counts = {customer: len(rows) for customer, rows in REFERENCE.items()}
+    expected_counts.update({"鷹新": 3, "域鑫科技": 3})
+    assert {customer: len(rows) for customer, rows in STORAGE.items()} == expected_counts
     assert STORAGE["鷹新"] == [["<=3200", "EH79"], [">3200<=4200", "EH78"], [">4200", "EG38"]]
+    assert STORAGE["域鑫科技"] == [["<=3200", "EH79"], [">3200<=4200", "EH78"], [">4200", "EC40"]]
     assert "" not in STORAGE
     assert all(rule in {"<=3200", ">3200<=4200", ">4200"}
                for rows in STORAGE.values() for rule, _area in rows)
-    assert "域鑫科技" in STORAGE and len(STORAGE["域鑫科技"]) == 1
     assert "NMSK" in STORAGE and len(STORAGE["NMSK"]) == 2
     assert "鉅豐" in STORAGE and len(STORAGE["鉅豐"]) == 1

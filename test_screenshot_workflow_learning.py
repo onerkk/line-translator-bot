@@ -105,10 +105,12 @@ def test_partial_or_ambiguous_source_cannot_trigger_complete_destination_renderi
 
 
 def test_zone_instruction_does_not_mutate_customer_defaults():
-    before = json.loads((Path(__file__).parent / "storage_data.json").read_text())
+    path = Path(__file__).with_name("storage_data.json")
+    before = json.loads(path.read_text(encoding="utf-8"))
+    assert app.STORAGE_LOOKUP["大成"] == before["大成"]
     assert workflow.canonicalize(ZONE_SOURCE, ZONE_BAD) == ZONE_GOOD
-    assert before["大成"] == [["<=3200", "EH32"], [">3200<=4200", "EC48"], [">4200", "EC48"]]
-    assert json.loads((Path(__file__).parent / "storage_data.json").read_text()) == before
+    assert app.STORAGE_LOOKUP["大成"] == before["大成"]
+    assert json.loads(path.read_text(encoding="utf-8")) == before
 
 
 def test_empty_input_is_not_fabricated_into_success():
