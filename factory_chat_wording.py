@@ -8,10 +8,12 @@ from __future__ import annotations
 import re
 
 import conversation_context as conversation
-import translation_mentions
+from translation_mentions import split_message as _split_message
+import factory_material_relations as material_relations
+import factory_polishing_settings as polishing
 import factory_record_followup as records
 
-BUILD_ID = ("2026-12-18.1-chat-wording", records.BUILD_ID)
+BUILD_ID = ("2026-12-22.1-chat-wording", records.BUILD_ID, material_relations.BUILD_ID)
 
 _QUESTION = re.compile(
     r"(?:你|妳)?(?:有沒有|有没有|有)?(?:覺得|觉得|感覺|感觉)"
@@ -48,27 +50,41 @@ _BUNDLE = re.compile(r"大[捆綑](?:的)?(?:料|材料|棒材)?")
 _BIG_RACK = re.compile(r"(?:大型|大[號号]|大尺寸|大的?)\s*[UＵ]\s*[型形]架", re.I)
 _NO_RACK = re.compile(r"大[捆綑](?:的)?(?:料|材料|棒材)[沒没]有?" +
                       _BIG_RACK.pattern + r"(?:(?:可以|可|能|來|来)?放(?:置)?)?[。.!！]?", re.I)
-_MASK = re.compile(r"__MENTION_\d+__")
-_TRAILING = re.compile(r"[ \t]*([\U0001f300-\U0001faff\u2600-\u27bf\ufe0f\u200d]+)?$")
+_CRANE = re.compile(
+    r"[圓圆]棒(?:[區区])?[這这]排(?:的)?天[車车](?:[請请])?先(?:不要|[別别]|勿)"
+    r"(?:[開开](?:動|动)?|操作|使用)[，,。](?:要|需要|即[將将])?[斷断][電电][維维]修[。！!.]?")
+_CRANE_NOTICE = ("Untuk sementara, jangan operasikan crane di jalur batang bulat ini. "
+                 "Aliran listriknya harus diputus untuk perbaikan.")
 
 
-def _split_message(source):
-    """Keep original mention surfaces, spacing and trailing emoji outside the grammar."""
-    text = source.strip()
-    spans = {start: end for start, end, _ in translation_mentions.mention_spans(text)} if "@" in text else {}
-    pos = 0
-    while pos < len(text):
-        mask = _MASK.match(text, pos)
-        end = mask.end() if mask else spans.get(pos)
-        if end is None:
-            break
-        pos = end
-        while pos < len(text) and text[pos] in " \t":
-            pos += 1
-    if pos:
-        pos += len(translation_mentions.leading_alias(text[:pos], text[pos:]))
-    tail = _TRAILING.search(text, pos).start()
-    return text[:pos], text[pos:tail], text[tail:]
+def _crane_notice(text):
+    if len(text) > 320 or "棒" not in text or "天" not in text:
+        return None
+    prefix, body, tail = _split_message(text)
+    if _CRANE.fullmatch(re.sub(r"[ \t]", "", body)):
+        return prefix + _CRANE_NOTICE + tail
+
+
+def _crane_issues(source, candidate):
+    if not _crane_notice(source):
+        return []
+    text = " ".join(candidate.lower().split())
+    errors = []
+    if (not re.search(r"\b(?:crane|derek|tian ?che)\b", text)
+            or not re.search(r"\b(?:batang bulat|round bar)\b", text)
+            or not re.search(r"\b(?:jangan|dilarang|tidak boleh|belum boleh) "
+                             r"(?:(?:dulu|dahulu|sementara) )?(?:di|meng|men|me)?"
+                             r"(?:operasikan|gunakan|pakai|jalankan|nyalakan)\b", text)
+            or not re.search(r"\b(?:dulu|dahulu|sementara|untuk saat ini)\b", text)
+            or re.search(r"\b(?:sudah|kembali) (?:boleh|bisa) (?:dioperasikan|digunakan)\b", text)):
+        errors.append("factory_chat:crane_prohibition")
+    if (not re.search(r"\b(?:listrik(?:nya)?|daya(?:nya)?)\b", text)
+            or not re.search(r"\b(?:(?:di)?(?:putus|mati)(?:kan)?|memutuskan|mematikan|pemutusan)\b", text)
+            or not re.search(r"\b(?:perbaikan|diperbaiki|servis|maintenance)\b", text)
+            or re.search(r"\b(?:sudah|telah|jangan|tidak(?: perlu| harus| boleh)?) "
+                         r"(?:(?:di)?(?:putus|mati)|memutus|memati)", text)):
+        errors.append("factory_chat:planned_power_cut")
+    return errors
 
 
 def _record(source):
@@ -160,6 +176,12 @@ def direct(source, src, tgt):
     prefix, body, tail = _split_message(text)
     direction = _direction(src, tgt)
     if direction == ("zh", "id"):
+        crane = _crane_notice(text)
+        if crane:
+            return crane
+        setting = polishing.direct(body)
+        if setting:
+            return prefix + setting + tail
         if _QUESTION.fullmatch(body):
             return prefix + _question(body) + tail
         if _NO_RACK.fullmatch(body):
@@ -171,6 +193,9 @@ def direct(source, src, tgt):
                 rendered = rendered.rstrip(".") + "!"
             return prefix + rendered + tail
     if direction == ("id", "zh"):
+        mark = material_relations.incoming_mark_translation(body)
+        if mark:
+            return prefix + mark + tail
         if _REARRANGE.fullmatch(body) and _placement_context(text):
             return prefix + "我馬上重新擺好" + ("！" if body.endswith("!") else "。") + tail
         rack = _RACK_REPLY.fullmatch(body)
@@ -194,6 +219,9 @@ def hints(source, src, tgt):
     direction = _direction(src, tgt)
     lines = []
     if direction == ("zh", "id"):
+        if _crane_notice(text):
+            lines.append("Preserve the temporary prohibition and the planned power cut for repair. "
+                         "Do not imply power has already been disconnected or operation is allowed.")
         question = _QUESTION.fullmatch(_split_message(text)[1])
         if question:
             lines.append("Preserve the question and addressee: " + _question(question.group()))
@@ -248,9 +276,13 @@ def _edits(source, candidate, src, tgt):
 
 def repair(source, candidate, src, tgt):
     source, result = str(source or ""), str(candidate or "")
+    if _direction(src, tgt) == ("id", "zh") and result.strip():
+        result = material_relations.repair_incoming_marks(source, result)
     if _direction(src, tgt) == ("id", "zh") and result.strip() and _rack_issues(source, result):
         return direct(source, src, tgt) or result
     if _direction(src, tgt) == ("zh", "id") and result.strip():
+        if _crane_issues(source, result):
+            return _crane_notice(source)
         frame = _record(source)
         if frame and records.issues(frame[1], result):
             return direct(source, src, tgt)
@@ -267,6 +299,7 @@ def issues(source, candidate, src, tgt):
     source, candidate = str(source or ""), str(candidate or "")
     problems = ["factory_chat:" + code for _, _, code in _edits(source, candidate, src, tgt)]
     if _direction(src, tgt) == ("zh", "id"):
+        problems.extend(_crane_issues(source, candidate))
         frame = _record(source)
         if frame:
             problems.extend(records.issues(frame[1], candidate))

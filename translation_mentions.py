@@ -11,7 +11,7 @@ a ada agar akan all ambil and anda apa are as at atau awas bagi bagus bahan baha
 baik baja banget bantu barang baru batang be before belum benar beres besi besok bilang
 bisa bocor boleh book buat buka bukan butuh by can capek cek cepat cuti dalam dan dari
 datang dengan di dia dilarang dipahami diperhatikan ditandai do dong for from gak ganti
-gimana gudang habis harap harus has hati have if in informasi ini is it itu izin jangan
+gimana gudang gunakan habis harap harus has hati have if in informasi ini is it itu izin jangan
 jika juga kalau kami karena kasih keluar kemarin kerja kipas kirim kita kolom lagi
 lantai lembur libur lihat maaf macet maka masih masuk material mau may memahami menggunakan
 menjaga mereka mesin minta mohon must nanti no not of oli on only operator or order pada
@@ -37,6 +37,14 @@ def leading_alias(prefix, text):
     if match and _alias_lookup and _alias_lookup(prefix, match[1]):
         return match[0]
     return ""
+
+
+def _operational_subject(token, following):
+    """A machine followed by 的料 or a station followed by a process starts the body."""
+    return (re.fullmatch(r"[A-Za-z]{1,3}\d{1,3}(?:-[A-Za-z])?", token)
+            and re.match(r"[ \t]*的?(?:料|材料|棒材|機台|机台)", following)
+            or re.fullmatch(r"[0-9]{3}", token)
+            and re.match(r"[ \t]*(?:站|[拋抛]光|研磨|包[裝装]|[檢检][驗验])", following))
 
 
 def extract_mentions(text):
@@ -82,7 +90,8 @@ def extract_mentions(text):
         end = m.end(1)
         for index in (2, 3):
             word = m.group(index)
-            if not word or word.lower() in _MENTION_STOPWORDS:
+            if (not word or word.lower() in _MENTION_STOPWORDS
+                    or _operational_subject(word, text[m.end(index):])):
                 break
             end = m.end(index)
         mention = text[m.start():end]
@@ -110,7 +119,8 @@ def extract_mentions(text):
             if not tail:
                 break
             token = tail.group(1)
-            if token.lower() in _MENTION_STOPWORDS:
+            if (token.lower() in _MENTION_STOPWORDS
+                    or _operational_subject(token, text[tail_end + tail.end():])):
                 break
             tail_end += tail.end()
         mention = text[m.start():tail_end].rstrip()
@@ -162,3 +172,26 @@ def mention_spans(text):
                 spans.append((start, end, literal))
             position = end
     return sorted(spans)
+
+
+_MASK = re.compile(r"__MENTION_\d+__")
+_TRAILING = re.compile(r"[ \t]*([\U0001f300-\U0001faff\u2600-\u27bf\ufe0f\u200d]+)?$")
+
+
+def split_message(source):
+    """Keep original mention surfaces, spacing and trailing emoji outside the grammar."""
+    text = source.strip()
+    spans = {start: end for start, end, _ in mention_spans(text)} if "@" in text else {}
+    pos = 0
+    while pos < len(text):
+        mask = _MASK.match(text, pos)
+        end = mask.end() if mask else spans.get(pos)
+        if end is None:
+            break
+        pos = end
+        while pos < len(text) and text[pos] in " \t":
+            pos += 1
+    if pos:
+        pos += len(leading_alias(text[:pos], text[pos:]))
+    tail = _TRAILING.search(text, pos).start()
+    return text[:pos], text[pos:tail], text[tail:]

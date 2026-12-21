@@ -305,6 +305,24 @@ def _source_clauses(source: str) -> List[str]:
     ]
 
 
+def _small_size_prohibition(source: str) -> str:
+    """Require one prohibition governing a small-size production action.
+
+    Stock information and an unrelated warning elsewhere in a notice must
+    never turn into an instruction to stop producing a particular size.
+    """
+    negative = r"(?:不可以?|不得|禁止|不能|不要)"
+    action = r"(?:吊|上[料機机]|[裝装]料|生[產产]|加工|排[產产]|做|跑)"
+    small = r"小(?:尺寸|[規规]格|[徑径])"
+    for part in re.split(r"[\r\n。！？!?；;，,…\.]+", source):
+        clause = _compact(part)
+        if re.search(rf"{negative}(?:再|先|去|直接|改|[將将]|把){{0,3}}"
+                     rf"(?:{action}.{{0,5}}{small}|{small}.{{0,6}}{action})"
+                     rf"|{small}(?:的?棒材|的?料)?{negative}(?:再|先|改)?{action}", clause):
+            return part.strip()
+    return ""
+
+
 def _unparsed_profile_clauses(source: str, patterns: Sequence[str]) -> List[str]:
     compiled = [re.compile(pattern, re.I | re.S) for pattern in patterns]
     return [
@@ -409,6 +427,7 @@ def build_source_frame(source: str, src_lang: str, tgt_lang: str) -> Dict[str, A
     flags["small_size"] = _contains_any(compact, ("小尺寸", "小規格", "小规格", "小徑", "小径"))
     flags["bar_material"] = _contains_any(compact, ("棒材", "圓棒", "圆棒", "棒料"))
     flags["polishing"] = _contains_any(compact, ("拋光", "抛光", "polishing"))
+    flags["polishing_machine"] = bool(re.search(r"[拋抛]光[機机]", compact))
     arrival_profile = _material_arrival_profile(compact)
     frame["operational"]["arrival_profile"] = arrival_profile
     flags["arrival"] = bool(arrival_profile["event"])
@@ -456,6 +475,12 @@ def build_source_frame(source: str, src_lang: str, tgt_lang: str) -> Dict[str, A
         r"(?<![一二兩两三四五六七八九十\d])[這这那哪該该此]\s*[把捆]"
         r"(?=[能可先要是有的也都還还就不沒没已會会在再才，,。？?！!\s]|$)", compact))
     flags["slow_run"] = _contains_any(compact, ("慢慢跑", "慢跑", "跑很慢", "慢慢生產", "慢慢生产"))
+    small_prohibition = _small_size_prohibition(src) if flags["small_size"] and flags["prohibition"] else ""
+    local_prohibition = _compact(small_prohibition)
+    flags["prohibited_small_size_slow_run"] = bool(
+        re.search(r"吊|上[料機机]|[裝装]料", local_prohibition)
+        and re.search(r"慢慢跑|慢跑|跑很慢|慢慢生[產产]", local_prohibition)
+    )
     flags["explicit_crane"] = _contains_any(compact, _EXPLICIT_CRANE_ZH)
     flags["explicit_speed"] = _contains_any(compact, _EXPLICIT_SPEED_ZH)
 
@@ -922,7 +947,11 @@ def build_source_frame(source: str, src_lang: str, tgt_lang: str) -> Dict[str, A
     elif flags["large_size"]:
         add("large_size_material", "大尺寸", "大尺寸材料／大規格品", "material berukuran besar")
     if flags["polishing"]:
-        add("polishing_process", "拋光機/拋光", "供拋光設備或拋光製程使用", "untuk mesin/proses polishing")
+        if flags["polishing_machine"]:
+            add("polishing_process", re.search(r"[拋抛]光[機机]", compact).group(), "拋光設備", "mesin polishing")
+        else:
+            add("polishing_process", re.search(r"[拋抛]光|polishing", compact).group(),
+                "依原文保留拋光站別或製程", "stasiun polishing / proses polishing")
     if frame["machine_ids"]:
         add("machine_assignment", ", ".join(frame["machine_ids"]), "指定這些機台執行要求，代碼必須原樣保留", ", ".join(frame["machine_ids"]))
     if flags["priority"] and flags["production"]:
@@ -931,14 +960,16 @@ def build_source_frame(source: str, src_lang: str, tgt_lang: str) -> Dict[str, A
         if flags["current_month_scope"] and flags["large_size"]:
             meaning = "指定機台要先做屬於本月份的大尺寸材料／訂單"
             hint = "harus terlebih dahulu memprioritaskan produksi material berukuran besar untuk bulan ini"
-        add("production_priority", "優先生產/先做/先跑", meaning, hint)
-    if flags["prohibition"] and flags["small_size"]:
+        priority = re.search(r"(?:各(?:[設设][備备]|[機机]台))?[優优]先(?:[^,。;.!?]{0,16}?生[產产])?"
+                             r"|先(?:跑|做|[從从]|行生[產产])", compact)
+        add("production_priority", priority.group() if priority else "優先", meaning, hint)
+    if small_prohibition:
         meaning = "禁止改做小尺寸材料"
         hint = "tidak boleh / jangan ... material berukuran kecil"
-        if flags["hoist_or_load"] and flags["slow_run"]:
+        if flags["prohibited_small_size_slow_run"]:
             meaning = "禁止把小尺寸材料吊／送上機後，以低產出方式慢慢占用機台；不是叫人把吊掛動作做慢"
             hint = "tidak boleh memasukkan/mengangkat material kecil ke mesin lalu menjalankan produksinya secara lambat"
-        add("prohibited_small_size_schedule", "不可以吊小尺寸慢慢跑", meaning, hint)
+        add("prohibited_small_size_schedule", small_prohibition, meaning, hint)
 
     if flags["erp_release_to_ol"]:
         add(
@@ -1646,7 +1677,7 @@ def _complete_polishing_priority_frame(frame: Mapping[str, Any]) -> bool:
     flags = frame.get("flags") or {}
     required = (
         "arrival", "large_size", "bar_material", "polishing", "priority",
-        "production", "prohibition", "small_size", "hoist_or_load", "slow_run",
+        "production", "prohibited_small_size_slow_run",
     )
     return bool(
         frame.get("active")
@@ -2490,7 +2521,10 @@ def validate_translation(frame: Mapping[str, Any], translation: str) -> Tuple[bo
         issues.append("factory_semantic_audit:missing_small_size")
     report_polishing = any(r.get("kind") == "report_location_question" and r.get("process") == "polishing"
                            for r in frame.get("instruction_relations") or [])
-    if flags.get("polishing") and not report_polishing and not _has_any_target(low, (
+    # A named station or a process need not be phrased as a machine. Keep
+    # the stricter machine check for an explicit 拋光機.
+    process = not flags.get("polishing_machine") and re.search(r"\bpolishing\b", low)
+    if flags.get("polishing") and not report_polishing and not process and not _has_any_target(low, (
         "mesin polishing", "proses polishing", "mesin pemoles", "proses pemolesan", "pemolesan",
     )):
         issues.append("factory_semantic_audit:missing_polishing_context")
@@ -2542,9 +2576,9 @@ def validate_translation(frame: Mapping[str, Any], translation: str) -> Tuple[bo
     )):
         issues.append("factory_semantic_audit:concentration_not_attached_to_arrival")
 
-    if flags.get("priority") and not _has_any_target(low, (
-        "memprioritaskan", "diprioritaskan", "prioritas", "didahulukan", "mendahulukan", "terlebih dahulu",
-    )):
+    priority_terms = ("memprioritaskan", "diprioritaskan", "prioritas", "didahulukan",
+                      "dahulukan", "utamakan", "terlebih dahulu")
+    if flags.get("priority") and not _has_any_target(low, priority_terms):
         issues.append("factory_semantic_audit:missing_priority")
     if flags.get("production") and not _has_any_target(low, (
         "produksi", "memproduksi", "dikerjakan", "diproses", "menjalankan",
@@ -2563,11 +2597,10 @@ def validate_translation(frame: Mapping[str, Any], translation: str) -> Tuple[bo
         issues.append("factory_semantic_audit:missing_slow_production_concept")
 
     if frame.get("machine_ids") and flags.get("priority"):
-        priority_terms = ("memprioritaskan", "diprioritaskan", "prioritas", "didahulukan", "mendahulukan", "terlebih dahulu")
         if not any(_same_clause_has(low, ((str(machine_id),), priority_terms)) for machine_id in frame.get("machine_ids", []) or []):
             issues.append("factory_semantic_audit:machine_priority_relation_missing")
 
-    if flags.get("prohibition") and flags.get("small_size") and flags.get("hoist_or_load") and flags.get("slow_run"):
+    if flags.get("prohibited_small_size_slow_run"):
         if not _same_clause_has(low, (
             ("tidak boleh", "jangan", "dilarang", "tidak diperbolehkan"),
             ("berukuran kecil", "ukuran kecil", "berdimensi kecil", "diameter kecil"),

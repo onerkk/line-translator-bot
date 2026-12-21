@@ -505,6 +505,13 @@ def retrieve(
         return []
     cases = collect_cases(examples, corrections)
     direction_cases = [case for case in cases if str(case.get("direction")) == direction]
+    if direction == "id2zh" and "garis" in str(query).lower() and any(
+            fact.get("defect") == "incoming_line_marks"
+            for fact in source_understanding.material_relations.build_facts(query, src)):
+        # Shared words "barang ... dari belakang" previously retrieved
+        # physical tail-damage examples for an incoming quality report.
+        direction_cases = [case for case in direction_cases
+                           if not re.search(r"[後后尾]端|[後后]段|刮[傷伤痕]", str(case.get("target", "")))]
     if not direction_cases:
         return []
     # Cache only deterministic reference ranking, never a translation or a

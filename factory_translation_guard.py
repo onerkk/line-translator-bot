@@ -383,7 +383,8 @@ class FactoryTranslationGuard:
     @staticmethod
     def _validate_codes(source: str, candidate: str) -> List[str]:
         issues: List[str] = []
-        source_codes = _dedupe(match.group(0) for match in _CODE_RE.finditer(source or ""))
+        code_view = factory_station_catalog.separate_hold_tokens(source or "")
+        source_codes = _dedupe(match.group(0) for match in _CODE_RE.finditer(code_view))
         compact_candidate = _compact_target(candidate)
         for code in source_codes:
             if _compact_target(code) not in compact_candidate:

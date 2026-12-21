@@ -683,6 +683,10 @@ def _protect_named_value(
 
 def _protect_contextual_numeric_identifiers(text: str, mapping: Dict[str, str]) -> str:
     """Protect labelled numeric type, station and disposal-location IDs."""
+    # Separate joined actor/status labels before the technical-code scanner.
+    # The legacy envelope must still restore the original spacing.
+    for start, end in sorted(factory_station_catalog.hold_immutable_spans(text), reverse=True):
+        text = text[:start] + _new_placeholder(mapping, text[start:end]) + text[end:]
     protected = _protect_named_value(
         text, _CONTEXTUAL_NUMERIC_PREFIX_RE, mapping
     )
@@ -1119,6 +1123,9 @@ def _target_zh_language_purity_issues(
     allowed.update(label.upper() for label in _document_defined_uppercase_labels(source))
     allowed.update(m["value"] for m in _STATUS_VALUE_RE.finditer(source)
                    if m["value"] in _QUOTED_CONTROL_WORDS)
+    if (str(src_lang).lower().startswith("id") and "hold" in source.lower()
+            and any(row["event"] == "hold" for row in factory_station_catalog.station_facts(source, "id"))):
+        allowed.add("HOLD")
     material = structured_report.parse_material_report(source, src_lang)
     if material:
         allowed.update(unit.upper() for _role, _value, unit in material.rows if unit)
@@ -1467,7 +1474,17 @@ def _count_semantic_atom(text: str, atom: str, *, quoted_preferred: bool = False
             for digits in re.findall(r'G\s*(\d{1,2})', run.group(0), re.I)
             if ("G" + digits).upper() == expected
         )
+    if (atom.isdecimal() or atom == "HOLD") and text and not (atom.isascii() and text.isascii()):
+        # Wide digits typed next to a Latin action still denote the same ERP
+        # station when the translator uses the catalog's ASCII spelling.
+        normalized = unicodedata.normalize("NFKC", text)
+        if "hold" in normalized.lower():
+            atom, text = unicodedata.normalize("NFKC", atom), normalized
     if re.fullmatch(r'[A-Za-z0-9._/+:%×x-]+', atom):
+        # A real product named 480HOLD can coexist with 被480HOLD. Count the
+        # product and the station independently, on both sides of the pair.
+        if re.fullmatch(r"\d+(?:HOLD)?|HOLD", atom, re.I):
+            text = factory_station_catalog.separate_hold_tokens(text or "")
         return len(re.findall(r'(?<![A-Za-z0-9])' + re.escape(atom) + r'(?![A-Za-z0-9])', text or ""))
     return (text or "").count(atom)
 

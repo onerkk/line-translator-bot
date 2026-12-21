@@ -10,9 +10,10 @@ from __future__ import annotations
 import re
 import unicodedata
 from translation_request_cache import memoize
-from translation_mentions import mention_spans
+from translation_mentions import mention_spans, split_message
+from factory_station_catalog import STATION_CODES
 
-BUILD_ID = "2026-09-19.1-material-spatial-relations"
+BUILD_ID = "2026-12-22.1-incoming-line-marks"
 _OBJECT = r"(?:barang|material|bahan|batang)"
 _DIRECTION = r"(?:belakang|depan|samping)"
 _NUMBER = r"\d+(?:[.,]\d+)?"
@@ -30,6 +31,48 @@ _PART_RE = re.compile(
     r"\b(?:bagian|ujung)\s+(?P<direction>" + _DIRECTION + r")\s+(?:dari\s+)?"
     r"(?P<object>" + _OBJECT + r")\b", re.I)
 _MANY_RE = re.compile(r"\bbanyak\s+(?:yang|yg)\s+bengkok\b", re.I)
+# The site reports a line mark already present on incoming material using
+# "barang <equipment> bergaris dari belakang". Do not assign a cause or
+# select a process from an ambiguous machine code such as I15.
+_INCOMING = re.compile(
+    _OBJECT + r"(?:nya)?\s+(?:(?:di|untuk)\s+)?(?:mesin\s+)?(?P<code>[A-Z]{1,3}\d{1,3}(?:-[A-Z])?)"
+    r"\s+(?:(?:sudah|sdh|udah)\s+)?(?:bergaris|ada\s+(?:bekas\s+)?garis(?:-garis)?)"
+    r"\s+(?:sejak\s+)?dari\s+(?:belakang|proses\s+sebelumnya)\s*[.!。！]?", re.I)
+_INCOMING_HINT = ("這是來料線痕。保留機台代碼，棒材從前製程送來時就已有線痕。"
+                  "不可改成棒材後端、刮傷、機台故障，亦未指定造成線痕的人或機台。")
+
+
+def incoming_mark_code(body):
+    match = _INCOMING.fullmatch(body.strip())
+    if match:
+        code = match["code"].upper()
+        if STATION_CODES.get(code, {}).get("station") in (452, 453):
+            return code
+    return ""
+
+
+def incoming_mark_translation(body):
+    code = incoming_mark_code(body)
+    if not code:
+        return ""
+    return f"{code} 的料從前製程送來時就已經有線痕" + ("！" if body.endswith(("!", "！")) else "。")
+
+
+def _incoming_issues(fact, clauses):
+    code = re.compile(r"(?<![A-Z0-9])" + re.escape(fact["equipment"]) + r"(?![A-Z0-9])", re.I)
+    attached = [clause for clause in clauses if code.search(clause)]
+    if not attached:
+        return ["incoming_equipment_missing"]
+    for clause in attached:
+        if (re.search(r"料|棒材|工件", clause)
+                and re.search(r"前(?:一[道站個个]?|道)?(?:製程|制程|工序|工段|站)|上一(?:道|站|個製程)|上游", clause)
+                and re.search(r"[送運运傳传過过進进]?[來来]|[送運运]到|到[達达廠厂]|[進进]料|[收接]到", clause)
+                and re.search(r"(?:就|已|原[本來来]|本[來来]|早).*?[線线](?:痕|紋|纹|狀痕跡)", clause)
+                and not re.search(r"[後后尾]端|[後后]段|刮[傷伤痕]|[沒没]有|[不無无]|造成|[導导]致|才出現", clause)):
+            return []
+    return ["incoming_line_marks"]
+
+
 _COMPLETE_RE = re.compile(
     r"\s*" + _OBJECT + r"\s+(?:" + _SPATIAL + r"(?:\s+" + _SIZE + r")?|" +
     _SIZE + r"\s+" + _SPATIAL + r")\s+banyak\s+(?:yang|yg)\s+bengkok\s*[.!。！]?\s*", re.I)
@@ -83,16 +126,31 @@ def _size(match):
             "unit": _UNIT_CANONICAL[match["unit"].casefold()]}
 
 
-@memoize
 def build_facts(source, lang):
     if _lang(lang) != "id":
         return []
+    # Resolve the native display name before memoizing the remaining prose.
+    raw = str(source or "")
+    if "garis" in raw.lower() and len(raw) <= 320:
+        raw = split_message(raw)[1]
+    return _build_facts(raw)
+
+
+@memoize
+def _build_facts(source):
     visible = _visible(source)
     # A wrapped short report is still one sentence. Extra sentences are never
     # collapsed into a complete source; only partial facts are extracted there.
     parts = [visible] if _COMPLETE_RE.fullmatch(visible) else _clauses(visible)
     facts = []
     for clause in parts:
+        code = incoming_mark_code(clause) if "?" not in visible else ""
+        if code:
+            facts.append({"sense": "material_spatial_relation", "role": "origin",
+                          "direction": "belakang", "equipment": code, "defect": "incoming_line_marks",
+                          "complete": bool(incoming_mark_code(visible)), "size": None, "quantifier": None,
+                          "evidence": clause, "meaning": _INCOMING_HINT})
+            continue
         matches = list(_RELATION_RE.finditer(clause)) + list(_PART_RE.finditer(clause))
         if len(matches) != 1:
             continue  # Do not borrow a size/defect from another material subject.
@@ -155,6 +213,9 @@ def validate(facts, candidate, tgt):
     for fact in facts:
         if fact.get("sense") != "material_spatial_relation":
             continue
+        if fact.get("defect") == "incoming_line_marks":
+            issues.extend(_incoming_issues(fact, clauses))
+            continue
         eligible = clauses
         size = fact.get("size")
         if size:
@@ -192,10 +253,22 @@ def validate(facts, candidate, tgt):
     return list(dict.fromkeys("factory_material_relation:" + issue for issue in issues))
 
 
+def repair_incoming_marks(source, candidate):
+    raw = str(source or "")
+    if candidate and "garis" in raw.lower() and len(raw) <= 320:
+        prefix, body, tail = split_message(raw)
+        mark = incoming_mark_translation(body)
+        if mark and validate(build_facts(body, "id"), candidate, "zh"):
+            return prefix + mark + tail
+    return candidate
+
+
 def canonicalize(source, candidate, src, tgt):
     if (_lang(src), _lang(tgt)) != ("id", "zh") or not candidate:
         return candidate
     raw = str(source or "")
+    if "garis" in raw.lower():
+        return repair_incoming_marks(raw, candidate)
     # Preserve leading mentions exactly. Other protected names or extra clauses
     # make full consumption fail, so a local repair cannot discard them.
     spans = mention_spans(raw) + [(m.start(), m.end(), m.group()) for m in re.finditer(r"__MENTION_\d+__", raw)]

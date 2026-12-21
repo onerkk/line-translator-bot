@@ -14,12 +14,16 @@ from typing import Any
 
 import factory_chat_wording
 import factory_grinding_pass
+import factory_hold_notice
+import factory_polishing_inventory
+import factory_polishing_settings
 import factory_quality_relations
 
 
 # The same modules supply generation hints, local repairs and raw-candidate
 # diagnostics. Validation alone must never turn a bad stored candidate into a hit.
-_RULES = (factory_chat_wording, factory_grinding_pass, factory_quality_relations)
+_RULES = (factory_chat_wording, factory_grinding_pass, factory_quality_relations,
+          factory_polishing_settings, factory_polishing_inventory, factory_hold_notice)
 BUILD_ID = tuple(rule.BUILD_ID for rule in _RULES)
 
 

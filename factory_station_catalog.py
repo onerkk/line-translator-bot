@@ -93,7 +93,22 @@ _VERBS = {
         "release": r"\b(?:di-?release|me-?release|release|rilis|dirilis|merilis|posting)\b",
     },
 }
-_STATION_ID = r"(?:(?:pihak|tim|petugas)\s+)?(?:(?:stasiun|station|pos|bagian)(?:\s+(?:inspeksi|pemeriksaan|peeling|grinding|polishing|packing))?\s*)?"
+_STOCK_PROCESS_ID = r"(?:polishing|pemolesan|packing|packaging|pengemasan)"
+_STATION_ID = (r"(?:(?:pihak|tim|petugas)\s+)?(?:(?:stasiun|station|pos|bagian)"
+               rf"(?:\s+(?:inspeksi|pemeriksaan|peeling|grinding|{_STOCK_PROCESS_ID}))?\s*)?")
+_STOCK_LABEL_ZH = re.compile(r"\s*(?:站\s*)?([拋抛]光|包[裝装])(?:站|(?=\s*的?\s*(?:[庫库]存|缺料|[物材]料不足)))")
+_STOCK_LABEL_ID = re.compile(rf"\b(?:stasiun|station|pos|bagian|di)\s+({_STOCK_PROCESS_ID})\s*$", re.I)
+_STOCK_ALIAS_ID = re.compile(rf"\s*\(\s*({_STOCK_PROCESS_ID})\s*\)", re.I)
+_HOLD_TOKEN = r"HOLD(?![A-Za-z0-9_+/%×-]|[.:][A-Za-z0-9])"
+_HOLD_BY_ZH = re.compile(
+    r"被[ \t]*(?P<code>\d+)(?:[ \t]*(?:[檢检][驗验]|品管)?站)?(?:[ \t]*(?:那[邊边]|的人))?"
+    r"(?:[ \t]*(?:判[為为]?|打成|[標标]成))?[ \t]*" + _HOLD_TOKEN, re.I)
+_HOLD_BY_ID = re.compile(
+    r"\b(?:di[- ]?HOLD|diberi\s+status\s+HOLD)\s+oleh\s+" + _STATION_ID + r"$", re.I)
+_HOLD_ACTIVE_ID = re.compile(
+    r"\s+(?:(?:sudah|telah|akan|masih|sering|terus(?:-menerus)?|berkali-kali|berulang\s+kali)\s+)*"
+    r"(?:me(?:ng)?[- ]?|(?:memberi(?:kan)?|menetapkan)\s+status\s+)" + _HOLD_TOKEN, re.I)
+_UPPERCASE_HOLD = re.compile(r"\b(?:DI|ME|MENG)-(?P<status>HOLD)\b")
 _OTHER_ID_LABEL = re.compile(
     r"(?:工單|工单|訂單|订单|料號|料号|爐號|炉号|批號|批号|型號|型号|規格|规格)\s*[:：#]?\s*$|"
     r"\b(?:work\s*order|order|wo|heat|batch|jenis|tipe|type|model|kode\s+(?:material|produk))\s*(?:no\.?\s*)?[:#]?\s*$", re.I)
@@ -103,8 +118,10 @@ def _lang(lang):
     return "zh" if str(lang).lower().startswith("zh") else "id" if str(lang).lower().startswith("id") else str(lang)
 
 
-def _prose(text):
-    value = unicodedata.normalize("NFKC", str(text or ""))
+def _prose(text, *, normalize=True):
+    value = str(text or "")
+    if normalize:
+        value = unicodedata.normalize("NFKC", value)
     spans = list(translation_mentions.mention_spans(value))
     for span in reversed(spans):
         start, end = span[:2]
@@ -129,6 +146,44 @@ def is_station_code(code):
     """Membership alone is insufficient without station syntax in the caller."""
     stat = _PATH.stat()
     return str(code) in _number_index(str(_PATH), stat.st_mtime_ns, stat.st_size)
+
+
+def hold_actor_spans(text, *, prose=None):
+    """Station-number spans, including the unspaced passive 被480HOLD.
+
+    A catalog number or HOLD suffix alone cannot split a product code. Keep
+    offsets relative to the caller's text, even after full-width punctuation.
+    """
+    if "被" not in text or "hold" not in text.lower():
+        return set()
+    if prose is None:
+        prose = _prose(text, normalize=False)
+    return {m.span("code") for m in _HOLD_BY_ZH.finditer(text)
+            if prose[m.start():m.end()] == m.group()
+            and is_station_code(unicodedata.normalize("NFKC", m["code"]))}
+
+
+def separate_hold_tokens(text):
+    """A lexical view for counting identifiers, never the displayed source."""
+    for _, end in sorted(hold_actor_spans(text), reverse=True):
+        if text[end:end + 4].lower() == "hold":
+            text = text[:end] + " " + text[end:]
+    return text
+
+
+def hold_immutable_spans(text):
+    """Isolate the number in 被480HOLD or the status in DI-HOLD OLEH 480."""
+    spans = hold_actor_spans(text)
+    if not _UPPERCASE_HOLD.search(text):
+        return spans
+    for fact in station_facts(text, "id"):
+        start, end = fact["start"], fact["end"]
+        if fact["event"] != "hold" or text[start:end] != fact["code"]:
+            continue
+        verb = _HOLD_BY_ID.search(text, max(0, start - 70), start) or _HOLD_ACTIVE_ID.match(text, end)
+        if verb and (match := _UPPERCASE_HOLD.search(text, *verb.span())):
+            spans.add(match.span("status"))
+    return spans
 
 
 def is_packing_station_suffix(text, start, end):
@@ -213,6 +268,8 @@ def _role(text, start, end, lang, antecedent=""):
     if lang == "zh":
         if number_ba_role(text, start, end, antecedent) == "actor":
             predicate = re.split(r"[，,、]", right, maxsplit=1)[0].rsplit("的", 1)[-1]
+            if re.search(r"(?:判[為为]?|打成|[標标]成)\s*" + _HOLD_TOKEN, predicate, re.I):
+                return "actor", "hold"
             for event, verb in _VERBS[lang].items():
                 if re.search(verb, predicate):
                     return "actor", event
@@ -241,6 +298,11 @@ def _role(text, start, end, lang, antecedent=""):
                 and not re.search(r"(?:總共|总共|總計|总计|一共|共|大約|大约|約|约|剩下?|還有|还有|超過|超过|不到)\s*$", left)):
             return "location", ""
     elif lang == "id":
+        if _HOLD_BY_ID.search(left):
+            # Do not extract 480 from 480,5 or a hyphenated product code.
+            if re.match(r",\d|[-+.][A-Za-z0-9]|\s+\d+/\d", right):
+                return "", ""
+            return "actor", "hold"
         if (re.search(r"\bdi\s*laporkan\s+(?:oleh\s+)?" + _STATION_ID + r"$", left, re.I)
                 or re.match(r"\s+(?:(?:bisa|mungkin|dapat|akan|sudah|telah|tidak|belum)\s+)*melaporkan(?:nya)?\b", right, re.I)):
             return "actor", "report"
@@ -248,6 +310,8 @@ def _role(text, start, end, lang, antecedent=""):
             return "destination", ""
         if re.search(r"\b(?:di|pada|dari)\s+" + _STATION_ID + r"$", left, re.I):
             return "location", ""
+        if _HOLD_ACTIVE_ID.match(right):
+            return "actor", "hold"
         for event, verb in _VERBS[lang].items():
             if re.match(r"\s*(?:(?:sudah|telah|belum|tidak|tak|tdk|blm|akan|masih|semua|melakukan)\s+)*(?:" + verb + r")", right, re.I):
                 return "actor", event
@@ -264,6 +328,22 @@ def _role(text, start, end, lang, antecedent=""):
                 r"^\s+(?:sudah|telah|belum|akan|harus|sedang)\b", right, re.I):
             return "identifier", ""
     return "", ""
+
+
+def _stock_station_label(text, start, end, lang):
+    """Bind an explicit process to this occurrence, not every use of its number."""
+    before, after = text[max(0, start - 48):start], text[end:end + 32]
+    if lang == "zh":
+        label = _STOCK_LABEL_ZH.match(after)
+        if not label or _BA_COUNT_CUE.search(before):
+            return ""
+        return "packing" if label[1].startswith("包") else "polishing"
+    label = _STOCK_LABEL_ID.search(before)
+    if not label and re.search(r"\b(?:stasiun|station|pos|bagian)\s*$", before, re.I):
+        label = _STOCK_ALIAS_ID.match(after)
+    if not label:
+        return ""
+    return "packing" if label[1].lower() in ("packing", "packaging", "pengemasan") else "polishing"
 
 
 @lru_cache(maxsize=4)
@@ -285,18 +365,27 @@ def _number_index(path, stamp, size):
 
 def station_facts(source, lang):
     """Parse station identities only where syntax, catalog and value type agree."""
-    lang, text = _lang(lang), _prose(source)
-    if lang not in _VERBS or not _NUMBER.search(text):
+    lang = _lang(lang)
+    original = unicodedata.normalize("NFKC", str(source or ""))
+    text = _prose(original, normalize=False)
+    holds = hold_actor_spans(original, prose=text) if lang == "zh" else set()
+    if lang not in _VERBS or not (holds or _NUMBER.search(text)):
         return []
     stat = _PATH.stat()
     numbers = _number_index(str(_PATH), stat.st_mtime_ns, stat.st_size)
     facts = []
     antecedent = ba_antecedent(source) if lang == "zh" else ""
-    for match in _NUMBER.finditer(text):
-        code = match.group()
-        if code not in numbers or _is_value(text, *match.span(), antecedent):
+    spans = (match.span() for match in _NUMBER.finditer(text))
+    if holds:
+        spans = sorted(holds.union(spans))
+    for start, end in spans:
+        code = text[start:end]
+        if code not in numbers or _is_value(text, start, end, antecedent):
             continue
-        role, event = _role(text, *match.span(), lang, antecedent)
+        role, event = ("actor", "hold") if (start, end) in holds else _role(text, start, end, lang, antecedent)
+        process = _stock_station_label(text, start, end, lang)
+        if process and not role:
+            role = "identifier"
         if not role:
             continue
         rows = numbers[code]
@@ -304,7 +393,7 @@ def station_facts(source, lang):
                       "names_zh": list(dict.fromkeys(name for name, row in rows)),
                       "names_id": list(dict.fromkeys(row["id"] for name, row in rows)),
                       "departments": list(dict.fromkeys(row["dept"] for name, row in rows)),
-                      "start": match.start(), "end": match.end()})
+                      "start": start, "end": end, "process": process})
     return facts
 
 
@@ -322,12 +411,19 @@ def translation_issues(source, candidate, src, tgt):
     available = list(observed)
     for fact in expected:
         matching = [row for row in available if row["code"] == fact["code"]]
-        roles = [row for row in matching if fact["role"] == "identifier" or row["role"] == fact["role"]]
-        linked = [row for row in roles if not fact["event"] or row["event"] == fact["event"]]
+        # A Chinese inventory heading (452拋光庫存) can express the same
+        # named site as the Indonesian locative "stok di stasiun polishing 452".
+        roles = [row for row in matching if fact["role"] == "identifier" or row["role"] == fact["role"]
+                 or (tgt == "zh" and fact["role"] == "location" and row["role"] == "identifier"
+                     and fact["process"] and row["process"] == fact["process"])]
+        actions = [row for row in roles if not fact["event"] or row["event"] == fact["event"]]
+        linked = [row for row in actions if not fact["process"] or not row["process"]
+                  or row["process"] == fact["process"]]
         if linked:
             available.remove(linked[0])
             continue
-        kind = "action_changed" if roles else "role_changed" if matching else "identity_missing"
+        kind = ("process_changed" if actions else "action_changed" if roles
+                else "role_changed" if matching else "identity_missing")
         issues.append("factory_station:" + kind + ":" + fact["code"])
         for match in re.finditer(r"(?<!\d)" + re.escape(fact["code"]) + r"(?!\d)", str(candidate)):
             if _is_value(str(candidate), *match.span()):
