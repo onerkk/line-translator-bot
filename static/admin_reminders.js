@@ -94,6 +94,21 @@
     el('translation-note').textContent = '雙語已補齊，可直接調整譯文並查看預覽。';
     preview();
   }
+  // Same boundaries and span limit as the LINE card. Keep literal text,
+  // including braces, newlines and markup, out of the HTML parser.
+  function markTimes(target, value) {
+    var clocks = /(^|[^a-z0-9:：])((?:[01]?[0-9]|2[0-3])[:：][0-5][0-9])(?![a-z0-9:：])|(\b(?:pukul|jam) )((?:[01]?[0-9]|2[0-3])\.[0-5][0-9])(?![a-z0-9])|(早上|上午|下午|晚上)((?:[01][0-9]|2[0-3])[0-5][0-9])(?![a-z0-9])/gi;
+    var match, start = 0, count = 0;
+    while ((match = clocks.exec(value))) {
+      if (++count > 8) { target.textContent = value; return; }
+      var mark = document.createElement('strong');
+      mark.className = 'reminder-preview-clock';
+      mark.textContent = match[2] || match[4] || match[6];
+      target.append(document.createTextNode(value.slice(start, clocks.lastIndex - mark.textContent.length)), mark);
+      start = clocks.lastIndex;
+    }
+    target.append(document.createTextNode(value.slice(start)));
+  }
   function preview() {
     syncLanguage();
     var mention = el('mode').value === 'all' ? '@所有人' : el('mode').value === 'users' ? selectedNames().join(' ') : '';
@@ -113,10 +128,13 @@
     [['zh','繁體中文','content','填寫中文提醒內容'],['id','BAHASA INDONESIA','content-id','Isi pesan pengingat di sini']].forEach(function (part) {
       if (mode !== 'bilingual' && mode !== part[0]) return;
       var section = node('section','reminder-preview-language'); section.dataset.language = part[0];
-      section.append(node('div','reminder-preview-label',part[1]));
+      var ribbon = node('div','reminder-preview-ribbon');
+      ribbon.append(node('span','reminder-preview-label',part[1]));
+      section.append(ribbon);
       var value = el(part[2]).value.trim();
-      var text = node('div','reminder-preview-content',value || part[3]); text.lang = part[0] === 'zh' ? 'zh-Hant' : 'id';
-      if (!value) text.classList.add('reminder-preview-placeholder');
+      var text = node('div','reminder-preview-content'); text.lang = part[0] === 'zh' ? 'zh-Hant' : 'id';
+      if (value) markTimes(text, value);
+      else { text.textContent = part[3]; text.classList.add('reminder-preview-placeholder'); }
       section.append(text); body.append(section);
     });
     var dateValue = el('date').value;
@@ -134,9 +152,10 @@
     var groupName = group() ? group().name : '群組 / Grup';
     if (groupName.length > 64) groupName = groupName.slice(0,63).replace(/[\uD800-\uDBFF]$/,'')+'…';
     var footer = node('div','reminder-preview-footer');
-    footer.append(node('div','reminder-preview-meta-label','排程發送 / Jadwal kirim'),schedule,
-      node('div','reminder-preview-zone','台灣時間 / Waktu Taiwan · UTC+8'),
-      node('div','reminder-preview-group',groupName+(audience ? ' · '+audience : '')));
+    var delivery = node('div','reminder-preview-delivery');
+    delivery.append(node('div','reminder-preview-meta-label','排程發送 / Jadwal kirim'),schedule,
+      node('div','reminder-preview-zone','台灣時間 / Waktu Taiwan · UTC+8'));
+    footer.append(delivery, node('div','reminder-preview-group',groupName+(audience ? ' · '+audience : '')));
     card.append(head,body,footer); box.append(card);
     el('count').textContent = el('content').value.length + ' / 1500 字元';
     el('count-id').textContent = el('content-id').value.length + ' / 1500 字元';

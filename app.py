@@ -24806,8 +24806,8 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;b
 .dm-section{background:#1a1a2e;border:1px solid #2a2a3e;border-radius:12px;padding:16px;margin-bottom:12px}
 .dm-toggle-row{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
 </style>
-<link rel="stylesheet" href="/static/admin_reminders.css?v=20260922-bilingual2">
-<script src="/static/admin_reminders.js?v=20260924-upstashquota1" defer></script>
+<link rel="stylesheet" href="/static/admin_reminders.css?v=20261222-orbit1">
+<script src="/static/admin_reminders.js?v=20261222-orbit1" defer></script>
 <link rel="stylesheet" href="/static/line_factory.css?v=20260909-ui104">
 <script src="/static/admin_factory.js?v=20260923-work-order-judgment-mode" defer></script>
 <link rel="stylesheet" href="/static/admin_quick_reply.css?v=20260907-menu1">
@@ -24997,7 +24997,7 @@ document.getElementById('pwInput').addEventListener('keydown',function(e){
 </div>
 <aside class="reminder-preview-column" aria-label="提醒卡片預覽">
 <div class="reminder-preview-heading">LINE 訊息預覽</div>
-<p class="reminder-hint">內容置頂，依選擇的語言分區顯示。</p>
+<p class="reminder-hint">內文的時間會標色，排程發送時間列在下方。</p>
 <div id="reminder-preview" class="reminder-preview"></div>
 </aside>
 </div>
@@ -36127,6 +36127,7 @@ def health():
         "status": "ok",
         "version": VERSION,
         "deployment_commit": os.environ.get("RENDER_GIT_COMMIT", "") or None,
+        "reminder_card_artwork": bool(scheduled_reminders.reminder_asset_base()),
         "webhook_runtime_build": webhook_runtime.BUILD_ID,
         "worker_startup_build": _WORKER_STARTUP_BUILD,
         "provider_error_policy_build": ai_provider.ERROR_POLICY_BUILD_ID,

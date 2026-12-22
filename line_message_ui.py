@@ -14,8 +14,92 @@ def reminder_sections(record):
             if mode in ("bilingual", lang) and record.get("content_" + lang)]
 
 
-def scheduled_reminder_message(record):
-    """Content leads; delivery time is quiet metadata, never the event time."""
+# Only style times in the original prose. Unpunctuated numbers and decimals
+# require an explicit time cue. Keep this in sync with admin_reminders.js.
+_CLOCK = re.compile(
+    r"(?<![a-zA-Z0-9:：])(?:[01]?[0-9]|2[0-3])[:：][0-5][0-9](?![a-zA-Z0-9:：])"
+    r"|(?:(?<=\bpukul )|(?<=\bjam ))(?:[01]?[0-9]|2[0-3])\.[0-5][0-9](?![a-zA-Z0-9])"
+    r"|(?:(?<=早上)|(?<=上午)|(?<=下午)|(?<=晚上))(?:[01][0-9]|2[0-3])[0-5][0-9](?![a-zA-Z0-9])",
+    re.I)
+
+
+def _reminder_header(assets):
+    """Decorative artwork loads independently of the native title and message."""
+    header = {"type": "box", "layout": "vertical", "paddingAll": "0px",
+              "backgroundColor": "#0C0B3D", "contents": []}
+    title = {"type": "box", "layout": "vertical", "justifyContent": "center",
+             "paddingStart": "20px", "contents": [
+                 txt("提醒通知", "23px", "#FFFFFF", weight="bold"),
+                 {"type": "box", "layout": "horizontal", "alignItems": "center",
+                  "margin": "4px", "contents": [
+                      {"type": "box", "layout": "vertical", "width": "15px", "height": "3px",
+                       "cornerRadius": "2px", "backgroundColor": "#FFCB68", "contents": []},
+                      txt("PENGINGAT", "12px", "#D4D7FF", weight="bold", margin="6px")]}]}
+    if assets:
+        header["contents"].append({"type": "image", "url": assets + "reminder-orbit-v1.jpg",
+                                   "size": "full", "aspectRatio": "3:1", "aspectMode": "cover", "animated": False,
+                                   "backgroundColor": "#0C0B3D"})
+        title.update(position="absolute", offsetStart="0px", offsetEnd="0px",
+                     offsetTop="0px", offsetBottom="0px")
+    else:
+        header["background"] = {"type": "linearGradient", "angle": "115deg",
+                                "startColor": "#0C0B3D", "endColor": "#5147CF"}
+        title.update(paddingTop="16px", paddingBottom="16px")
+    header["contents"].append(title)
+    return header
+
+
+def _reminder_paragraph(content, indonesian, accent):
+    paragraph = txt(content, "17px" if indonesian else "18px", "#25304B" if indonesian else "#171F3A",
+                    weight="regular" if indonesian else "bold", margin="8px", lineSpacing="5px")
+    clocks = list(_CLOCK.finditer(content))
+    # Bound the number of spans for long schedules. Keep every character even
+    # when styling a time-dense notice would exceed the Flex JSON budget.
+    if 0 < len(clocks) <= 8:
+        spans, start = [], 0
+        for match in clocks:
+            if start < match.start():
+                spans.append({"type": "span", "text": content[start:match.start()]})
+            spans.append({"type": "span", "text": match.group(), "weight": "bold", "color": accent})
+            start = match.end()
+        if start < len(content):
+            spans.append({"type": "span", "text": content[start:]})
+        del paragraph["text"]
+        paragraph["contents"] = spans
+    return paragraph
+
+
+def _reminder_section(lang, label, content):
+    indonesian = lang == "id"
+    accent, tint = ("#007668", "#E1F7F2") if indonesian else ("#4F42C5", "#EEECFF")
+    chip = {"type": "box", "layout": "horizontal", "alignItems": "center", "flex": 0,
+            "backgroundColor": tint, "cornerRadius": "16px",
+            "paddingAll": "4px", "paddingStart": "9px", "paddingEnd": "9px",
+            "contents": [
+                {"type": "box", "layout": "vertical", "width": "6px", "height": "6px",
+                 "cornerRadius": "3px", "backgroundColor": accent, "contents": []},
+                txt(label, "11px", accent, flex=0, margin="6px", weight="bold")]}
+    return {"type": "box", "layout": "vertical", "contents": [
+        {"type": "box", "layout": "horizontal", "alignItems": "center", "contents": [
+            chip, {"type": "box", "layout": "vertical", "height": "1px", "margin": "10px",
+                   "backgroundColor": "#E2E6F1", "flex": 1, "contents": []}]},
+        _reminder_paragraph(content, indonesian, accent)]}
+
+
+def _reminder_meta(assets, icon, lines):
+    row = {"type": "box", "layout": "horizontal", "alignItems": "flex-start",
+           "spacing": "9px", "contents": []}
+    if assets:
+        row["contents"].append({
+            "type": "box", "layout": "vertical", "width": "16px", "contents": [
+                {"type": "image", "url": assets + "reminder-" + icon + "-v1.png",
+                 "size": "full", "aspectRatio": "1:1", "animated": False}]})
+    row["contents"].append({"type": "box", "layout": "vertical", "flex": 1, "contents": lines})
+    return row
+
+
+def scheduled_reminder_message(record, *, assets=""):
+    """Content leads. The scheduled send time is always separate from the event."""
     scheduled = datetime.strptime(record["local_time"], "%Y-%m-%dT%H:%M")
     weekdays_zh = ("週一", "週二", "週三", "週四", "週五", "週六", "週日")
     weekdays_id = ("Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu")
@@ -25,44 +109,27 @@ def scheduled_reminder_message(record):
                 if mode == "users" else "")
     group = short(record.get("group_name") or "群組 / Grup", 64)
     sections = reminder_sections(record)
-    body = []
-    for index, (lang, label, content) in enumerate(sections):
-        if index:
-            body.append({"type": "separator", "margin": "xl", "color": "#E4EBEE"})
-        label_color = "#087F78" if lang != "id" else "#946A2E"
-        section = {"type": "box", "layout": "vertical", "contents": [
-            {"type": "box", "layout": "horizontal", "alignItems": "center", "spacing": "sm", "contents": [
-                {"type": "box", "layout": "vertical", "width": "3px", "height": "12px",
-                 "cornerRadius": "1px", "backgroundColor": label_color, "contents": []},
-                txt(label, "10px", label_color, weight="bold", flex=1)]},
-            txt(content, "18px", "#173448", weight="bold" if lang != "id" else "regular",
-                margin="sm", lineSpacing="6px"),
-        ]}
-        if index:
-            section["margin"] = "lg"
-        body.append(section)
     footer = [
-        txt("排程發送 / Jadwal kirim", "10px", "#657888", weight="bold"),
-        txt(scheduled.strftime("%Y.%m.%d  %H:%M") + " · " + weekdays_zh[scheduled.weekday()] +
-            " / " + weekdays_id[scheduled.weekday()], "11px", "#526577", margin="xs"),
-        txt("台灣時間 / Waktu Taiwan · UTC+8", "10px", "#657888", margin="xs"),
-        txt(group + (" · " + audience if audience else ""), "10px", "#657888", margin="sm"),
+        _reminder_meta(assets, "calendar", [
+            txt("排程發送 / Jadwal kirim", "11px", "#49468D", weight="bold"),
+            txt(scheduled.strftime("%Y.%m.%d  %H:%M") + " · " + weekdays_zh[scheduled.weekday()] +
+                " / " + weekdays_id[scheduled.weekday()], "12px", "#334265", margin="3px"),
+            txt("台灣時間 / Waktu Taiwan · UTC+8", "11px", "#586481", margin="2px")]),
+        {"type": "separator", "color": "#DFE3F1"},
+        _reminder_meta(assets, "group", [
+            txt(group + (" · " + audience if audience else ""), "11px", "#465471")]),
     ]
     return {
         "type": "flex",
         "altText": short("提醒 / Pengingat｜" + " / ".join(" ".join(content.split())
                          for _, _, content in sections), 350),
         "contents": {
-            "type": "bubble", "size": "mega",
-            "header": {"type": "box", "layout": "horizontal", "alignItems": "center",
-                       "paddingAll": "16px", "backgroundColor": "#102F42", "contents": [
-                txt("提醒通知", "14px", "#FFFFFF", weight="bold", flex=1),
-                txt("PENGINGAT", "10px", "#A9DBD2", weight="bold", align="end", flex=1),
-            ]},
-            "body": {"type": "box", "layout": "vertical", "paddingAll": "20px",
-                     "backgroundColor": "#FFFFFF", "contents": body},
+            "type": "bubble", "size": "mega", "header": _reminder_header(assets),
+            "body": {"type": "box", "layout": "vertical", "paddingAll": "18px", "spacing": "17px",
+                     "backgroundColor": "#FFFFFF", "contents": [_reminder_section(*s) for s in sections]},
             "footer": {"type": "box", "layout": "vertical", "paddingAll": "14px",
-                       "backgroundColor": "#F2F6F7", "contents": footer},
+                       "paddingStart": "18px", "paddingEnd": "18px", "spacing": "9px",
+                       "backgroundColor": "#F4F6FD", "contents": footer},
         },
     }
 

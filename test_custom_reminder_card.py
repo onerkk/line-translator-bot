@@ -17,7 +17,8 @@ def card(messages):
 def texts(node):
     if isinstance(node, dict):
         if node.get("type") == "text":
-            yield node["text"]
+            yield ("".join(span["text"] for span in node["contents"])
+                   if "contents" in node else node["text"])
         for child in node.values():
             yield from texts(child)
     elif isinstance(node, list):
@@ -152,3 +153,81 @@ def test_admin_api_does_not_expose_frozen_transport_payload(api_client):
     row = data["reminders"][0]
     assert row["status"] == "sent" and "delivery_messages" not in row and "retry_key" not in row
     assert instance.store.get(row["id"])["delivery_messages"]
+
+
+def components(node, kind):
+    if node.get("type") == kind:
+        yield node
+    for item in node.get("contents", []):
+        yield from components(item, kind)
+
+
+def test_native_time_highlights_and_images_are_separate_from_the_schedule(monkeypatch):
+    monkeypatch.setenv("RENDER_EXTERNAL_URL", "https://reminders.example.org/")
+    zh = "明天早上0750集合\n07:50 到 16：35，請帶工單 A12:30。🎯"
+    idn = "Besok pukul 07.50. Jam 9.05. Harga 17.56, kode 1000."
+    row = reminders.validate_spec(spec(language_mode="bilingual", content_zh=zh, content_id=idn), CATALOG, NOW)
+    messages = reminders.build_line_messages(row)
+    assert PushMessageRequest(to=GID, messages=[Message.from_dict(m) for m in messages]).to_dict()["messages"] == messages
+    bubble = card(messages)["contents"]
+    assert list(texts(bubble["header"])) == ["提醒通知", "PENGINGAT"]
+    assert list(texts(bubble["body"])) == ["繁體中文", zh, "BAHASA INDONESIA", idn]
+    marks = [s for s in components(bubble["body"], "span") if s.get("weight") == "bold"]
+    assert [s["text"] for s in marks] == ["0750", "07:50", "16：35", "07.50", "9.05"]
+    assert marks[0]["color"] != marks[-1]["color"]
+    assert not list(components(bubble["footer"], "span"))
+    assert "08:00" in " ".join(texts(bubble["footer"]))
+    pictures = [p for block in ("header", "body", "footer") for p in components(bubble[block], "image")]
+    assert [p["url"] for p in pictures] == [
+        "https://reminders.example.org/static/reminder-" + name
+        for name in ("orbit-v1.jpg", "calendar-v1.png", "group-v1.png")]
+    assert pictures[0]["aspectRatio"] == "3:1"
+    assert not any(p.get("animated") or "action" in p for p in pictures)
+
+
+@pytest.mark.parametrize("origin", ["", "http://localhost", "https://user:password@demo.invalid",
+                                    "https://demo.invalid/path?secret=x", "https://[", "https://bad .com"])
+def test_invalid_or_absent_public_origin_keeps_a_readable_native_card(monkeypatch, origin):
+    monkeypatch.delenv("RENDER_EXTERNAL_URL", raising=False)
+    monkeypatch.setenv("PUBLIC_URL", origin)
+    row = reminders.validate_spec(spec(content="請於 07:30 集合。"), CATALOG, NOW)
+    flex = card(reminders.build_line_messages(row))
+    assert FlexMessage.from_dict(flex).to_dict() == flex
+    assert '"url"' not in json.dumps(flex)
+    assert "提醒通知" in list(texts(flex)) and row["content"] in list(texts(flex))
+    assert flex["contents"]["header"]["background"]["type"] == "linearGradient"
+
+
+def test_image_assets_are_part_of_the_static_bundle():
+    from pathlib import Path
+    static = Path(__file__).with_name("static")
+    for name in ("orbit-v1.jpg", "calendar-v1.png", "group-v1.png"):
+        image = static / ("reminder-" + name)
+        assert 0 < image.stat().st_size < 100_000
+        assert image.read_bytes().startswith(b"\xff\xd8" if image.suffix == ".jpg" else b"\x89PNG")
+        assert image.name in (static / "admin_reminders.css").read_text(encoding="utf-8")
+
+
+def test_card_health_discloses_no_origin(monkeypatch):
+    import app
+    monkeypatch.delenv("PUBLIC_URL", raising=False)
+    monkeypatch.delenv("RENDER_EXTERNAL_URL", raising=False)
+    assert app.health()["reminder_card_artwork"] is False
+    monkeypatch.setenv("RENDER_EXTERNAL_URL", "https://reminders.example.org")
+    status = app.health()
+    assert status["reminder_card_artwork"] is True
+    assert "reminders.example.org" not in str(status)
+
+
+@pytest.mark.parametrize("count", [8, 9, 250])
+def test_time_dense_schedules_do_not_bloat_or_truncate_the_card(monkeypatch, count):
+    monkeypatch.delenv("RENDER_EXTERNAL_URL", raising=False)
+    monkeypatch.setenv("PUBLIC_URL", "https://public.example.org")
+    content = ("12:45 " * count).rstrip().ljust(1500, "字")
+    row = reminders.validate_spec(spec(language_mode="bilingual", content_zh=content, content_id=content),
+                                  CATALOG, NOW)
+    bubble = card(reminders.build_line_messages(row))["contents"]
+    assert list(texts(bubble["body"])).count(content) == 2
+    assert bool(list(components(bubble["body"], "span"))) == (count <= 8)
+    assert len(json.dumps(bubble, ensure_ascii=False).encode()) < 30000
+    assert bubble["header"]["contents"][0]["url"].startswith("https://public.example.org/static/")

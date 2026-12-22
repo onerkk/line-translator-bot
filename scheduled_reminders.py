@@ -449,6 +449,16 @@ def build_line_message(record):
     return {"type": "textV2", "text": content, "substitution": substitutions}
 
 
+def reminder_asset_base():
+    """Only publish fixed filenames on a configured HTTPS origin. No request context in the worker."""
+    for key in ("RENDER_EXTERNAL_URL", "PUBLIC_URL"):
+        origin = os.environ.get(key, "").strip().rstrip("/")
+        if len(origin) <= 273 and re.fullmatch(
+                r"https://(?:[a-z0-9][a-z0-9-]{0,62}\.)+[a-z]{2,63}(?::443)?", origin, re.I):
+            return origin + "/static/"
+    return ""
+
+
 def build_line_messages(record):
     """Keep native mentions beside the Flex card, in the same LINE request.
 
@@ -470,7 +480,7 @@ def build_line_messages(record):
                          for i, target in enumerate(targets)}
         messages.append({"type": "textV2", "text": "⏰ 提醒 / Pengingat\n" +
                          " ".join("{" + key + "}" for key in substitutions), "substitution": substitutions})
-    messages.append(scheduled_reminder_message(record))
+    messages.append(scheduled_reminder_message(record, assets=reminder_asset_base()))
     return messages
 
 
