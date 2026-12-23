@@ -18,7 +18,7 @@ from typing import Any, Dict, Iterable, List, Mapping, Sequence, Tuple
 import factory_station_catalog as stations
 
 FACTORY_QUANTITY_SEMANTICS_API_VERSION = 2
-FACTORY_QUANTITY_SEMANTICS_BUILD_ID = "2026-11-19.1-evidence-bound-numbers"
+FACTORY_QUANTITY_SEMANTICS_BUILD_ID = "2026-12-24.1-counted-equipment"
 
 
 @dataclass(frozen=True)
@@ -41,6 +41,7 @@ _CLASSIFIERS: Dict[str, ClassifierSpec] = {
     "捆": ClassifierSpec("捆", "bundel", ("bundel", "bendel", "ikat", "ikatan"), ("sebundel",), "material_bundle"),
     "支": ClassifierSpec("支", "batang", ("batang",), ("sebatang",), "rod_piece"),
     "根": ClassifierSpec("根", "batang", ("batang",), ("sebatang",), "rod_piece"),
+    "臺": ClassifierSpec("臺", "buah", ("buah",), ("sebuah",), "machine_count"),
     "台": ClassifierSpec("台", "buah", ("buah",), ("sebuah",), "machine_count"),
     "個": ClassifierSpec("個", "buah", ("buah",), ("sebuah",), "generic_count"),
     "个": ClassifierSpec("个", "buah", ("buah",), ("sebuah",), "generic_count"),
@@ -71,6 +72,7 @@ _CLASSIFIERS: Dict[str, ClassifierSpec] = {
 # Bind it to its referent before deciding whether it is a count or a discourse
 # determiner. These are lexical categories, never whole-sentence replacements.
 _REFERENTS = {
+    "computer": (r"電腦|电脑", ("komputer", "pc")),
     "problem": (r"問題|问题", ("masalah", "persoalan", "kendala")),
     "reason": (r"原因|理由", ("alasan", "penyebab", "sebab")),
     "method": (r"方法|辦法|办法|方式", ("cara", "metode")),
@@ -81,7 +83,7 @@ _REFERENTS = {
     "record": (r"資料|资料|數據|数据|紀錄|记录|記錄|纪录", ("catatan", "data", "entri", "rekaman")),
     "report": (r"案件|案例|回報|回报|通報|通报", ("kasus", "laporan", "catatan", "data", "entri")),
 }
-_ABSTRACT_REFERENTS = set(_REFERENTS) - {"record", "report"}
+_ABSTRACT_REFERENTS = set(_REFERENTS) - {"record", "report", "computer"}
 _NOUN_ADJECTIVE = r"(?:(?:新|嚴重|严重|重要|明顯|明显|不同|異常|异常)(?:的)?)?"
 
 _CLASSIFIER_PATTERN = "|".join(sorted((re.escape(k) for k in _CLASSIFIERS), key=len, reverse=True))
@@ -111,7 +113,8 @@ _REFERENT_MATCHERS = [(key, re.compile(_NOUN_ADJECTIVE + "(?:" + noun + ")"))
                       for key, (noun, _) in _REFERENTS.items()]
 _COUNT_WORD = "(?:" + "|".join(_ID_NUMBER_WORDS.values()) + "|seratus|seribu|belas|puluh|ratus|ribu|juta)"
 _COUNT_VALUE = rf"(?:\d+(?:[.,]\d+)?|{_COUNT_WORD}(?:\s+{_COUNT_WORD}){{0,6}}|sebuah)"
-_REFERENT_COUNTS = {key: re.compile(rf"\b(?P<number>{_COUNT_VALUE})\s+(?:buah\s+)?(?:"
+_REFERENT_COUNTS = {key: re.compile(rf"\b(?P<number>{_COUNT_VALUE})\s+"
+                                  + (r"(?:(?:buah|unit)\s+)?(?:" if key == "computer" else r"(?:buah\s+)?(?:")
                                   + "|".join(re.escape(t) for t in terms) + r")\b", re.I)
                     for key, (_, terms) in _REFERENTS.items()}
 
@@ -298,8 +301,12 @@ def _build_frame(source, antecedent):
         if not spec or value is None:
             continue
         referent = ""
-        if classifier in {"個", "个", "件", "筆", "笔"}:
+        if classifier in {"個", "个", "件", "筆", "笔", "台", "臺"}:
             for key, noun_pattern in _REFERENT_MATCHERS:
+                # Indonesian counts computers directly. Avoid making an adjacent
+                # abstract noun the object of an unrelated equipment counter.
+                if (classifier in {"台", "臺"}) != (key == "computer"):
+                    continue
                 noun_match = noun_pattern.match(text, end)
                 if noun_match:
                     referent = key
@@ -437,7 +444,8 @@ def _atom_patterns(atom: Mapping[str, Any]) -> List[re.Pattern[str]]:
     # Do not consume a multiplier/fraction as an adjective between count and
     # unit: 'tiga puluh bundel' is thirty, not three bundles.
     number_tail = r"(?:belas|puluh|ratus|ribu|juta|miliar|triliun|setengah|koma)"
-    gap = (r"(?:(?:buah|kasus|entri)\s+)?" if atom.get("referent") else
+    gap = (r"(?:(?:buah|unit)\s+)?" if atom.get("referent") == "computer" else
+           r"(?:(?:buah|kasus|entri)\s+)?" if atom.get("referent") else
            rf"(?:(?!{number_tail}\b)\w+\s+){{0,2}}?")
     patterns = [re.compile(rf"(?<![A-Za-z0-9.,]){value_pattern}\s+{gap}{unit_pattern}(?![A-Za-z])", re.I)]
     if word and number >= 2:
@@ -483,6 +491,8 @@ def _referent_count_issues(frame, target):
     issues = []
     expected = [a for a in frame.get("atoms", ()) if a.get("referent")]
     for key, pattern in _REFERENT_COUNTS.items():
+        if key == "computer" and not any(a["referent"] == key for a in expected):
+            continue
         for match in pattern.finditer(target):
             # The same surface noun (data/catatan) can describe a reported case
             # or a record. Group those categories; unrelated nouns remain bound.

@@ -12,11 +12,11 @@ PERIOD_ZH = r"(?:非本月|不是本月|不屬於本月|不属于本月)"
 _OUT = re.compile(r"(?:移出|轉出|转出|搬出)")
 _PHYSICAL = re.compile(r"(?:從|从|到|至|進|进|入|出)(?:去|來|来)?(?:木箱|倉庫|仓库|儲區|储区|現場|现场|廠房|厂房|機台|机台)")
 _NEGATIVE = re.compile(r"(?:不要|不可以|不可|不能|不得|別|别|禁止|勿)(?:再|先|把|將|将|讓|让)?")
-_RECORD_ID = r"\b(?:data|catatan(?:nya)?|pencatatan(?:nya)?|entri|pembukuan|buku\s+(?:stok|persediaan))\b"
+_RECORD_ID = r"\b(?:data|mencatat\s+(?:stok|persediaan)|catatan(?:nya)?|pencatatan(?:nya)?|entri|pembukuan|buku\s+(?:stok|persediaan))\b"
 NONCURRENT_ID = (r"\b(?:bukan|selain|di luar)\s+(?:untuk\s+|dari\s+)?(?:(?:pengiriman|periode|produksi|pencatatan)\s+)?bulan\s+(?:ini|berjalan)\b"
     r"|\btidak\s+termasuk\s+bulan\s+ini\b|\bnon[ -]bulan\s+(?:ini|berjalan)\b")
 _OUT_ID = r"\b(?:keluarkan|dikeluarkan|mengeluarkan)\b|\b(?:pindahkan|dipindahkan|memindahkan)(?:nya)?\b[^.!?;\n]{0,110}\b(?:keluar|dari)\b"
-_IN_ID = r"\b(?:masukkan|dimasukkan|memasukkan|input|diinput|catat|dicatat)\b|\b(?:pindahkan|dipindahkan|memindahkan)(?:nya)?\b[^.!?;\n]{0,110}\bke\b"
+_IN_ID = r"\b(?:masukkan|dimasukkan|memasukkan|input|diinput|catat|dicatat|mencatat)\b|\b(?:pindahkan|dipindahkan|memindahkan)(?:nya)?\b[^.!?;\n]{0,110}\bke\b"
 _NEG_ID = r"\b(?:jangan|dilarang|tidak\s+boleh|tak\s+boleh)\b"
 _CLAUSES = re.compile(r"[^.!?;,\n]+")
 
@@ -115,7 +115,7 @@ def validate_transfer(relation, target):
         if prohibited is not None and bool(re.search(_NEG_ID, prefix, re.I)) != prohibited:
             continue
         if relation.get("previously_entered") and not re.search(
-                r"\b(?:sudah|telah)\s+(?:di)?(?:masuk\w*|input\w*|simpan\w*|catat\w*)", clause, re.I):
+                r"\b(?:sudah|telah)\s+(?:mencatat|(?:di)?(?:masuk\w*|input\w*|simpan\w*|catat\w*))", clause, re.I):
             continue
         return True
     return False

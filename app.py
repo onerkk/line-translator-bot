@@ -350,7 +350,7 @@ logger.info(
 )
 
 _EXPECTED_FACTORY_SEMANTIC_AUDIT_API_VERSION = 1
-_EXPECTED_FACTORY_SEMANTIC_AUDIT_BUILD_ID = "2026-10-13.1-source-owned-notice-predicates"
+_EXPECTED_FACTORY_SEMANTIC_AUDIT_BUILD_ID = "2026-12-24.1-scoped-modality"
 if (getattr(factory_semantic_audit_module, "FACTORY_SEMANTIC_AUDIT_API_VERSION", None)
         != _EXPECTED_FACTORY_SEMANTIC_AUDIT_API_VERSION
         or getattr(factory_semantic_audit_module, "FACTORY_SEMANTIC_AUDIT_BUILD_ID", None)
@@ -445,7 +445,7 @@ logger.info("[FactoryGuard] deployment verified %s", _FACTORY_TRANSLATION_GUARD_
 
 _EXPECTED_FACTORY_QUANTITY_SEMANTICS_API_VERSION = 2
 # This version binds abstract/record classifiers to their source referents.
-_EXPECTED_FACTORY_QUANTITY_SEMANTICS_BUILD_ID = "2026-11-19.1-evidence-bound-numbers"
+_EXPECTED_FACTORY_QUANTITY_SEMANTICS_BUILD_ID = "2026-12-24.1-counted-equipment"
 if (getattr(factory_quantity_semantics_module, "FACTORY_QUANTITY_SEMANTICS_API_VERSION", None)
         != _EXPECTED_FACTORY_QUANTITY_SEMANTICS_API_VERSION
         or getattr(factory_quantity_semantics_module, "FACTORY_QUANTITY_SEMANTICS_BUILD_ID", None)
@@ -9635,7 +9635,7 @@ def build_translation_semantic_contract_prompt(contract, *, organization_terms_s
             lines.append("<risk term='異型包裝站' sense='factory_station_canonical_name'>")
             lines.append("In this factory context, 異型那站/異型那邊 is the official station name 異型包裝站, not a product category and not a generic 'special goods station'.")
             lines.append("Translate the station name exactly as: Stasiun packing barang bentuk khusus.")
-            lines.append("Keep 異型棒 separate: 異型棒 means batang bentuk khusus.")
+            lines.append("Keep 異型棒 separate: 異型棒 means batang profil khusus.")
             lines.append("</risk>")
         elif risk.get("sense") == "factory_work_order_terms":
             lines.append("<risk term='factory_work_order' sense='factory_work_order_terms'>")
@@ -10244,7 +10244,7 @@ ZH_TO_ID_HARD = {
     "允收": "toleransi terima",
     "訂尺": "panjang pesanan",
     "短尺": "ukuran pendek",
-    "異型棒": "batang bentuk khusus",
+    "異型棒": "batang profil khusus",
     "遞延單": "order ditunda",
     "急單": "work order mendesak",
     "不擋非本月": "order bukan bulan ini boleh masuk gudang",

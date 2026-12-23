@@ -83,7 +83,7 @@ class StationAliasRootFixTests(unittest.TestCase):
             build('異型那站可以支援裝箱', 'zh', 'id')
         )
         self.assertIn('Stasiun packing barang bentuk khusus', prompt)
-        self.assertIn('異型棒 means batang bentuk khusus', prompt)
+        self.assertIn('異型棒 means batang profil khusus', prompt)
 
     def test_last_safety_net_only_replaces_station_name_fragment(self):
         repair = self.ns['_repair_factory_station_canonical_name']

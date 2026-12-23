@@ -24,7 +24,7 @@ import re
 from translation_request_cache import memoize
 import conversation_context
 import factory_order_semantics as order_semantics
-import factory_chat_wording
+import factory_chat_notice_semantics
 import factory_terminology as terminology
 import unicodedata
 from typing import Any, Iterable, Mapping
@@ -5309,7 +5309,7 @@ def validate_translation(frame: Mapping, translation: str) -> tuple[bool, list[s
 def translate_source_directly(source: str, src_lang: str, tgt_lang: str) -> str:
     """Translate a complete relation frame before TM, NMT or an LLM call."""
     frame = build_frame(source, src_lang, tgt_lang)
-    translated = deterministic_translation(frame) or factory_chat_wording.direct(
+    translated = deterministic_translation(frame) or factory_chat_notice_semantics.direct(
         source, _lang_family(src_lang), _lang_family(tgt_lang))
     if not translated:
         return ""

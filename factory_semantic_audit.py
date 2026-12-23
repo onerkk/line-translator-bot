@@ -19,11 +19,12 @@ import unicodedata
 import factory_instruction_semantics as instruction_semantics
 import factory_planning_semantics as planning_semantics
 import factory_workflow_semantics as workflow_semantics
+import factory_chat_notice_semantics as chat_notices
 import factory_terminology as terminology
 from typing import Any, Dict, Iterable, List, Mapping, Sequence, Tuple
 
 FACTORY_SEMANTIC_AUDIT_API_VERSION = 1
-FACTORY_SEMANTIC_AUDIT_BUILD_ID = "2026-10-13.1-source-owned-notice-predicates"
+FACTORY_SEMANTIC_AUDIT_BUILD_ID = "2026-12-24.1-scoped-modality"
 
 _MACHINE_RE = re.compile(r"(?<![A-Za-z0-9])([A-Za-z]{1,4}\s*-?\s*\d{1,4})(?![A-Za-z0-9])")
 _EXPLICIT_CRANE_ZH = ("天車", "吊車", "起重機", "行車", "crane", "derek")
@@ -461,7 +462,13 @@ def build_source_frame(source: str, src_lang: str, tgt_lang: str) -> Dict[str, A
     # target (不要讓庫存降不下來 -> pastikan stok bisa berkurang). Its relational
     # validator is authoritative; only other source prohibitions need a literal
     # prohibitive marker. This does not waive any other command in the notice.
-    unscoped_prohibition_source = compact
+    # The negative syllable in an A-not-A question belongs to the
+    # question. Leave an independent prohibition in the same notice intact.
+    unscoped_prohibition_source = re.sub(
+        r"能不能|可不可以|要不要|可不可", " ", compact)
+    if "不能" in unscoped_prohibition_source:
+        for report in chat_notices.capacity_reports(src):
+            unscoped_prohibition_source = unscoped_prohibition_source.replace(_compact(report), " ", 1)
     for relation in relations:
         if (relation.get("state") == "enable_decrease" or relation.get("kind") == "measurement_before_production") and relation.get("polarity_evidence"):
             unscoped_prohibition_source = unscoped_prohibition_source.replace(relation["polarity_evidence"], "", 1)
