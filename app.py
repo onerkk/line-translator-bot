@@ -415,7 +415,7 @@ if (getattr(factory_translation_policy_module, "FACTORY_TRANSLATION_POLICY_API_V
     )
 logger.info("[FactoryPolicy] deployment verified %s", factory_translation_policy_module.health())
 
-_EXPECTED_FACTORY_STATION_CATALOG_BUILD_ID = "2026-11-19.1-evidence-bound-numbers"
+_EXPECTED_FACTORY_STATION_CATALOG_BUILD_ID = "2026-12-24.2-equipment-display"
 if factory_station_catalog_module.BUILD_ID != _EXPECTED_FACTORY_STATION_CATALOG_BUILD_ID:
     raise RuntimeError("ERP catalog deployment mismatch. Replace app.py, factory_station_catalog.py and factory_station_data.json together.")
 
@@ -5866,7 +5866,14 @@ def _hard_glossary_issues(src_text, result, src, tgt):
 
 def is_translation_acceptable(src_text, result, src, tgt):
     """Synchronous immutable, glossary and factory-semantic admission gate."""
-    if not is_translation_valid(result, src, tgt):
+    # A literal operator or arrival name is expected in Indonesian. Remove
+    # one occurrence only for the script check. All semantic and immutable
+    # checks below must still see the original, unmodified result.
+    prose = result
+    if result and (src, tgt) == ("zh", "id"):
+        for name in tqg_module.chat_notice_semantics.actor_names(src_text):
+            prose = prose.replace(name, " ", 1)
+    if not is_translation_valid(prose, src, tgt):
         return False
     try:
         _env = tqg_module.protect_immutable_spans(src_text)
@@ -6471,19 +6478,11 @@ def detect_station_context(text):
                 break  # 同站名只取第一次出現
             idx = station_text.find(name, idx + 1)
     
-    # 2) 設備代碼 — 用 word boundary(英數代碼)
-    #    text 不轉小寫,因為設備代碼是大寫(I18/BF2/E1),小寫版可能是別的意思(e1 在印尼文裡可能是其他)
-    for code in STATION_CODES.keys():
-        # 注意:UT手/UT自 含中文,不能用標準 \b
-        if re.search(r"[\u4e00-\u9fff]", code):
-            if code in station_text:
-                found_codes.append((code, STATION_CODES[code]))
-        else:
-            # 純英數代碼:前後不能是英數或 _,但可以是中文/空白/標點/開頭結尾
-            pat = r"(?<![A-Za-z0-9_])" + re.escape(code) + r"(?![A-Za-z0-9_])"
-            if re.search(pat, station_text):
-                found_codes.append((code, STATION_CODES[code]))
-    
+    # 與翻譯主流程共用設備辨識。明寫的機種和代碼一起判讀，避免短代碼覆蓋機種。
+    for _, code, row in factory_station_catalog_module.equipment_mentions(station_text):
+        if (code, row) not in found_codes:
+            found_codes.append((code, row))
+
     # 3) 股別中文 — v3.13: 改先長後短 + seen_spans(複用站名那段模式),
     #    避免「冷抽二股」與新增簡稱「二股」對同一段文字重複命中。
     #    「冷抽二股X」→ 只命中「冷抽二股」;單獨「二股X」→ 命中簡稱「二股」。
@@ -10487,7 +10486,7 @@ GLOSSARY_LOOKUP = gp_module.normalize_glossary(GLOSSARY_LOOKUP)
 ge_module.invalidate_glossary_cache()
 _FACTORY_TERMINOLOGY_HEALTH = factory_terminology_module.get_engine(GLOSSARY_LOOKUP).health()
 if (_FACTORY_TERMINOLOGY_HEALTH.get("api_version") != 1
-        or _FACTORY_TERMINOLOGY_HEALTH.get("build_id") != "2026-10-16.4-bidirectional-compound-spans"
+        or _FACTORY_TERMINOLOGY_HEALTH.get("build_id") != "2026-12-24.2-scoped-person-roles"
         or _FACTORY_TERMINOLOGY_HEALTH.get("glossary_entries", 0) < 1):
     raise RuntimeError("factory terminology deployment mismatch: " + repr(_FACTORY_TERMINOLOGY_HEALTH))
 logger.info("[FactoryTerminology] verified %s", _FACTORY_TERMINOLOGY_HEALTH)
@@ -13121,6 +13120,7 @@ def _final_delivery_guard(source_text, candidate, src, tgt):
         if str(tgt).lower().startswith("id"):
             normalized = factory_semantic_audit_module.workflow_semantics.separate_name_boundaries(
                 normalized, collect_visible_protected_names(source_text)
+                + tqg_module.chat_notice_semantics.actor_names(source_text)
             )
         try:
             knowledge_cards = factory_knowledge_module.retrieve(

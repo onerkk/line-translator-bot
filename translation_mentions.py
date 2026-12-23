@@ -21,7 +21,7 @@ segera selesai semua sesuai setiap should siap stok sudah supaya suruh tadi tapi
 tersebut that the this tidak to tolong tunggu tutup udah untuk use wajib with without
 work worker yang you
 atasan bagian bermain cairan dua mengobrol merokok minyak selagi selama stasiun tidur
-lokasi tempat ruang seragam shift kumpulkan foto
+lokasi tempat ruang seragam shift kumpulkan foto cuci cucilah sepertinya tampaknya para
 """.split())
 
 _alias_lookup = None
@@ -31,6 +31,11 @@ def register_alias_lookup(lookup):
     """Use the live directory without importing the webhook application."""
     global _alias_lookup
     _alias_lookup = lookup
+
+
+def is_known_name(value):
+    """Exact directory evidence for a name already isolated by a role grammar."""
+    return bool(value and _alias_lookup and _alias_lookup("", value))
 
 
 def leading_alias(prefix, text):
@@ -43,8 +48,8 @@ def leading_alias(prefix, text):
 
 def _operational_subject(token, following):
     """A machine followed by 的料 or a station followed by a process starts the body."""
-    return (re.fullmatch(r"[A-Za-z]{1,3}\d{1,3}(?:-[A-Za-z])?", token)
-            and re.match(r"[ \t]*(?:的?(?:料|材料|棒材|機台|机台)|(?:已[經经]?|再也?|都)?(?:[滿满區区]|那[邊边]|放[不滿满]|不能再?放|(?:[無无]法|[沒没][辦办]法)再?放|[沒没]有?(?:位|空))|"
+    return (re.fullmatch(r"[A-Za-z]{1,3}\d{1,3}(?:-[A-Za-z0-9]+)?", token)
+            and re.match(r"[ \t]*(?:的?(?:料|材料|棒材|機台|机台|(?:[拋抛]光|研磨|倒角|冷抽|削皮|[矯矫]直)[機机])|(?:已[經经]?|再也?|都)?(?:[滿满區区]|那[邊边]|放[不滿满]|不能再?放|(?:[無无]法|[沒没][辦办]法)再?放|[沒没]有?(?:位|空))|"
                          r"(?i:(?:sudah|telah|penuh|tidak|belum)\b))", following)
             or re.fullmatch(r"\d+|satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan|sepuluh", token, re.I)
             and re.match(r"[ \t]+(?:unit |buah )?(?:komputer|pc)\b", following, re.I)

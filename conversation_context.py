@@ -21,7 +21,7 @@ from pathlib import Path
 
 from translation_mentions import extract_mentions
 
-BUILD_ID = "2026-10-17.2-source-event-clock"
+BUILD_ID = "2026-12-24.2-event-clock-ranges"
 TTL = 3600
 MAX_ROWS = 40
 MAX_SELECTED = 4
@@ -59,12 +59,45 @@ def empty(group, text, reason="no_history"):
             "author": "", "recipients": [], "selection": "none"}
 
 
+# HHMM is also a valid heat number, weight or order fragment. Only expose
+# the original event time for valid pairs in a scheduling context.
+_HHMM = r"(?:[01]\d|2[0-3])[0-5]\d"
+_CLOCK_WINDOW = re.compile(
+    rf"(?<![0-9A-Za-z#＃]){_HHMM}(?:[~～〜–—-]|到|至){_HHMM}(?![0-9A-Za-z])")
+_SCHEDULE = (r"[時时][間间段]|[上下]班|[開开停关關][機机]|[廠厂][務务]|集合|休息|"
+             r"巡[視视查]|交接班?|[換换]班|[開开][會会]|停[電电]|保[養养]|[維维]修")
+_WINDOW_BEFORE = re.compile(
+    rf"(?:早上|今[天早日]|明[天早日]|上午|下午|中午|晚上|夜[間间]|[早中晚夜]班|{_SCHEDULE})"
+    r"(?:[為为是在從从]|[預预][計计])?[:：,，]?$")
+_WINDOW_AFTER = re.compile(rf"[,，]?[^,，。.!！?？;；]{{0,16}}(?:{_SCHEDULE})")
+_FIELD = (r"(?:工[單单]|[訂订][單单]|[料爐炉批編编單单序][號号]|[規规]格|尺寸|[長长]度|"
+          r"重量|[數数產产總总]量|[庫库]量|[產产]能|件[數数]|代[碼码])")
+_VALUE_BEFORE = re.compile(
+    rf"{_FIELD}(?:[號号][碼码]?|[編编][號号])?(?:[範范][圍围]|[區区][間间])?"
+    r"(?:[為为是]|大?[約约]|大概|[預预][計计])?[:：,，=]?$")
+_VALUE_AFTER = re.compile(
+    rf"(?:[為为是的]?{_FIELD}|[噸吨捆把件包箱台臺支根張张筆笔條条個个卷米號号]|公斤|公[噸吨尺分釐厘]|"
+    r"毫米|[％%]|[.．]\d)")
+
+
+def _has_clock_window(source):
+    """Classify each range from its own field, unit and nearby schedule."""
+    for window in _CLOCK_WINDOW.finditer(source):
+        before = source[max(0, window.start() - 24):window.start()]
+        after = source[window.end():window.end() + 24]
+        if _VALUE_BEFORE.search(before) or _VALUE_AFTER.match(after):
+            continue
+        if _WINDOW_BEFORE.search(before) or _WINDOW_AFTER.match(after):
+            return True
+    return False
+
+
 def event_clock(snapshot):
     """Expose original event time only for clock-bearing text, never retry time."""
     if not snapshot or snapshot.get("reason") == "disabled" or snapshot.get("timestamp_origin") != "event":
         return None
     source = snapshot.get("source_key", "")
-    if not re.search(r"(?:[0-9零一二兩三四五六七八九十]{1,3}[點点](?:半|整|[0-9零一二三四五六七八九十]|$|[，。！？,!?])|\d{1,2}[:：.]\d{2}|(?:pukul|jam)\d)", source, re.I):
+    if not _has_clock_window(source) and not re.search(r"(?:[0-9零一二兩三四五六七八九十]{1,3}[點点](?:半|整|[0-9零一二三四五六七八九十]|$|[，。！？,!?])|(?<!\d)\d{1,2}[:：.]\d{2}(?!\d)|(?:pukul|jam)\d)", source, re.I):
         return None
     try:
         value = float(snapshot["timestamp"])

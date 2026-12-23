@@ -26,7 +26,7 @@ import translation_mentions
 import factory_station_catalog
 
 FACTORY_TERMINOLOGY_API_VERSION = 1
-FACTORY_TERMINOLOGY_BUILD_ID = "2026-10-16.4-bidirectional-compound-spans"
+FACTORY_TERMINOLOGY_BUILD_ID = "2026-12-24.2-scoped-person-roles"
 
 _CACHE_LOCK = threading.RLock()
 _ENGINE_CACHE: Dict[Tuple[int, int], "FactoryTerminologyEngine"] = {}
@@ -368,14 +368,14 @@ def build_packaging_prompt(source, src_lang, tgt_lang):
 
 
 def canonicalize_equipment_translation(source, candidate, src_lang, tgt_lang):
-    """Remove a known leaked equipment scope only when the source is generic.
+    """Match explicit machine names, then remove known reverse scope leaks.
 
     Never delete arbitrary codes to make a validator pass. These replacements
-    are narrow glossary migrations and preserve every other target clause.
+    preserve every other target clause.
     """
-    result = str(candidate or "")
+    result = factory_station_catalog.canonicalize_equipment(source, candidate, src_lang, tgt_lang)
     if (src_lang, tgt_lang) != ("id", "zh") or not result:
-        return candidate
+        return result
     source_codes = gp_module.identity_codes(source)
     for label, surface, generic in gp_module.reverse_scope_repairs():
         pattern = r"(?<![A-Za-z0-9_])" + r"[\s_-]+".join(map(re.escape, surface.split())) + r"(?![A-Za-z0-9_])"
@@ -513,11 +513,25 @@ _ORGANIZATION_ZH_ALIASES = {
 
 # A surname attached to an explicit professional title is an identity, while
 # the title itself must be translated. Do not infer names from free prose.
-_TITLE_SURNAMES = "陳陈林黃黄張张李王吳吴劉刘蔡楊杨許许鄭郑郭洪曾邱廖賴赖徐周葉叶蘇苏莊庄江何蕭萧羅罗高潘簡简朱鍾钟游彭詹胡施沈余盧卢梁趙赵顏颜柯孫孙魏翁戴范方宋鄧邓杜侯曹傅丁溫温紀纪蔣蒋呂吕馬马"
+_TITLE_SURNAMES = "陳陈林黃黄張张李王吳吴劉刘蔡楊杨許许鄭郑郭洪曾邱廖賴赖徐周葉叶蘇苏莊庄江何蕭萧羅罗高潘簡简朱鍾钟游彭詹胡施沈余盧卢梁趙赵顏颜柯孫孙魏翁戴范方宋鄧邓杜侯曹傅丁溫温紀纪蔣蒋呂吕馬马姜"
 _PROFESSIONAL_NAME_RE = re.compile(
     r"(?<![不任允])(?P<name>[" + _TITLE_SURNAMES + r"][\u3400-\u9fff]{0,2}?)"
     r"(?P<title>副總工程師|副总工程师|副總工|副总工|總工程師|总工程师|總工|总工|技師主管|技师主管|技術員主管|技术员主管)"
 )
+
+
+def is_scoped_person(value: str) -> bool:
+    """Only for a person slot isolated by a complete action grammar.
+
+    Do not search arbitrary prose for names. Keep titles and equipment
+    translatable even where the first character is also a surname.
+    """
+    if not value or re.search(
+            r"[機机廠厂課课股組组班站部沒没未非不請请]|[設设][備备]|主管|[經经]理|[總总]工|"
+            r"(?:[長长才再先要能來来已會会在就也都剛刚]|負責|负责|已經|已经|今天|昨天|明天)$", value):
+        return False
+    return bool(re.fullmatch(rf"[{_TITLE_SURNAMES}][\u3400-\u9fff]{{1,2}}", value)
+                or translation_mentions.is_known_name(value))
 
 
 def professional_name_spans(text: str) -> List[Tuple[int, int, str]]:

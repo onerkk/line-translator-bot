@@ -34,6 +34,12 @@ def build_transfers(text, intro=""):
             if operation.group() in ("入帳", "入账", "過帳", "过账") and re.match(
                     r"時間|时间|時刻|时刻|時點|时点|日期|欄位|栏位|紀錄|記錄|记录|資料|资料", after):
                 continue
+            # An assisted posting feature used as a noun or time landmark
+            # carries no independent command to move an inventory record.
+            if (operation.group() in ("入帳", "入账")
+                    and re.search(r"(?:使用|[啟启]用|用)(?:包[裝装])?[輔辅]助(?:工具)?$", before)
+                    and re.match(r"(?:[之以]?[前後后]|功能|工具|程式|系[統统]|的[時时]候)", after)):
+                continue
             physical = bool(_PHYSICAL.search(compact))
             explicit = bool(re.search(RECORD_ZH, before[-24:] + operation.group() + after[:18]))
             period = bool(re.search(PERIOD_ZH, compact))

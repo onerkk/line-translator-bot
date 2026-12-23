@@ -10,6 +10,10 @@ OLD = ("Nyalakan dua komputer agar pencatatan stok berjalan otomatis. "
        "Setelah dipindahkan, tersisa enam bundel. "
        "Coba lihat apakah bisa mengemas beberapa bundel lagi agar pencatatan stok bisa sampai pukul 7.30 pagi.")
 PLAN = "中班幫忙優先入異型棒，日入庫量大概 157～159"
+MONITOR = "開始使用輔助入帳前，各站電腦手幫忙注意一下入庫時間跟四小時入庫量。"
+REQUEST = "中班優先入異型棒，日入庫量幫忙入到172"
+NOTICE = "@All " + MONITOR + "\n\n" + REQUEST
+REMINDER = "入庫時間跟每四小時入庫量再幫忙注意一下"
 
 
 def render(source):
@@ -169,6 +173,120 @@ def test_qualifying_phrase_before_comma_belongs_to_day_total(prefix):
     assert not posting.issues(PLAN, alt, *LANG)
 
 
+def test_monitoring_window_ends_before_tool_use_and_is_separate_from_day_target():
+    target = render(NOTICE)
+    reminder, plan = target.split("\n\n")
+    assert reminder.startswith("@All Sebelum mulai menggunakan alat bantu pengemasan ")
+    assert "untuk mencatat stok di sistem" in reminder
+    assert "operator komputer di setiap stasiun" in reminder
+    assert "waktu pencatatan masuk gudang" in reminder
+    assert "tonase yang tercatat masuk gudang setiap empat jam" in reminder
+    assert "otomatis" not in reminder and "172" not in reminder
+    assert plan.startswith("Shift tengah, tolong prioritaskan pengemasan batang profil khusus.")
+    assert plan.endswith("total pemasukan gudang hari ini untuk semua shift mencapai 172 ton.")
+    assert "sekitar" not in plan and "jam" not in plan
+    assert len(posting.hints(NOTICE, *LANG)) == 3
+
+
+@pytest.mark.parametrize("source,interval,shift,amount", [
+    ("@Dedi 在使用輔助入帳之前每一站的電腦操作員請留意入庫時間與每兩小時的入庫量。\n"
+     "小夜班麻煩異型棒優先入 今天總入庫量請入到１８３噸。", "dua", "sore", "183"),
+    ("@All： 启用辅助入账前，各站电脑手，请注意每4小时入库量和入库时间。\n\n"
+     "早班请优先包装异型棒，今日入库量帮忙达到168吨", "4", "pagi", "168"),
+    ("@(阿明) @Dedi 開始使用包裝輔助工具協助系統入帳前，請各站電腦手注意入庫時間及每隔六小時入庫量。\r\n\r\n"
+     "夜班先包異型棒。當天入庫量入至154。", "enam", "malam", "154"),
+])
+def test_monitoring_and_one_day_targets_have_independent_slots(source, interval, shift, amount):
+    result = render(source + " 🙏")
+    assert result.startswith(source[:source.index(" ", source.rindex("@")) + 1])
+    assert f"setiap {interval} jam." in result
+    sep = "\r\n\r\n" if "\r" in source else "\n\n" if "\n\n" in source else "\n"
+    assert f"{sep}Shift {shift}," in result
+    assert result.endswith(f"untuk semua shift mencapai {amount} ton. 🙏")
+
+
+@pytest.mark.parametrize("old,new,kind", [
+    ("@All ", "@All dan ", "mention_as_actor"),
+    ("Sebelum mulai", "Setelah mulai", "entry_monitor"),
+    ("Sebelum mulai menggunakan", "Mulai gunakan", "entry_monitor"),
+    ("alat bantu pengemasan", "alat bantu akuntansi", "entry_monitor"),
+    ("mencatat stok di sistem", "mencatat stok secara otomatis", "entry_monitor"),
+    ("operator komputer", "komputer", "entry_monitor"),
+    ("setiap stasiun", "stasiun ini", "entry_monitor"),
+    ("memperhatikan", "mengabaikan", "entry_monitor"),
+    ("waktu pencatatan", "waktu kedatangan barang", "entry_monitor"),
+    ("setiap empat jam", "selama empat jam", "entry_monitor"),
+    ("setiap empat jam", "setiap dua jam", "entry_monitor"),
+    ("setiap empat jam", "pukul empat", "entry_monitor"),
+    ("tonase", "jumlah data", "entry_monitor"),
+    ("pengemasan batang", "pencatatan batang", "packing_priority"),
+    ("pengemasan batang", "pencatatan data pengemasan batang", "packing_priority"),
+    ("mencapai", "sudah mencapai", "day_total"),
+    ("mencapai", "mencapai sekitar", "day_total"),
+    ("mencapai", "mencapai maksimal", "day_total"),
+    ("untuk semua shift", "untuk shift tengah", "day_total"),
+    ("hari ini", "per hari", "day_total"),
+    ("172 ton", "172 ton setiap empat jam", "day_total"),
+    ("172 ton", "172 ton per stasiun", "day_total"),
+    ("172 ton", "172 ton untuk batang profil khusus", "day_total"),
+    ("172 ton", "169 hingga 172 ton", "day_total"),
+    ("172 ton", "172 bundel", "day_total"),
+    ("172 ton", "171 ton", "day_total"),
+])
+def test_notice_rejects_wrong_actor_timing_action_and_period(old, new, kind):
+    target = render(NOTICE)
+    wrong = target.replace(old, new)
+    assert posting.issues(NOTICE, wrong, *LANG) == ["warehouse_posting:" + kind]
+    assert posting.repair(NOTICE, wrong, *LANG) == target
+
+
+def test_operator_reminder_and_approximate_goal_are_composable():
+    source = MONITOR.split("，")[1] + "\n\n" + PLAN
+    result = render(source)
+    assert result.startswith("Para operator komputer di setiap stasiun")
+    assert "alat bantu" not in result and "sekitar 157–159 ton" in result
+    alt = result.replace("setiap empat jam", "per 4 jam").replace("di setiap stasiun", "di tiap stasiun")
+    assert not posting.issues(source, alt, *LANG)
+    assert posting.repair(source, alt, *LANG) == alt
+    assert "sekitar 158 ton" in render("中班先入異型棒，日入庫量幫忙入到大概158")
+    assert "mencapai 162 ton" in render("日入庫量請入到162噸")
+
+
+@pytest.mark.parametrize("source,interval", [
+    (REMINDER, "empat"),
+    ("每三小時的入庫量與入庫時間，請再留意。", "tiga"),
+    ("请注意入库时间和每6小时入库量", "6"),
+    ("麻煩再注意一下每兩小時入庫量、入庫時間", "dua"),
+])
+def test_reminders_do_not_invent_an_operator_or_a_tool(source, interval):
+    target = render(source)
+    assert target == ("Tolong perhatikan waktu pencatatan masuk gudang dan tonase yang tercatat "
+                      f"masuk gudang setiap {interval} jam.")
+    for wrong in (target.replace("Tolong", "Operator komputer di setiap stasiun, tolong"),
+                  target.replace("Tolong", "Sebelum mulai menggunakan alat bantu pengemasan, tolong"),
+                  target.replace("waktu pencatatan", "waktu"),
+                  target.replace("setiap", "selama")):
+        assert posting.issues(source, wrong, *LANG) == ["warehouse_posting:entry_monitor"]
+        assert posting.repair(source, wrong, *LANG) == target
+
+
+@pytest.mark.parametrize("source", [
+    MONITOR.replace("前", "後"), MONITOR.replace("使用輔助入帳", "使用自動入帳"),
+    MONITOR.replace("各站", "三站"), MONITOR.replace("電腦手", "電腦"),
+    MONITOR.replace("注意一下", "不用注意"), MONITOR.replace("四小時", "四小時內"),
+    MONITOR.replace("跟四小時入庫量", ""), MONITOR.replace("入庫時間跟", ""),
+    REQUEST.replace("日入庫量", "每日入庫量"), REQUEST.replace("日入庫量", "中班入庫量"),
+    REQUEST.replace("入到", "入到至少"), REQUEST + "件", REQUEST + "嗎？",
+    "今天入庫量達到172噸。", "日入庫量已入到172噸。",
+    "入庫時間跟每四小時入庫量", "請注意入庫時間跟每四小時入庫量再幫忙注意一下",
+    "請注意入庫時間跟過去四小時入庫量", "入庫時間跟每四小時入庫量不用注意",
+    NOTICE + "，另有通知再回報。", "如果" + MONITOR + REQUEST,
+])
+def test_unknown_or_changed_scope_never_authorizes_a_partial_rewrite(source):
+    assert not posting.direct(source, *LANG)
+    assert posting.repair(source, OLD, *LANG) == OLD
+
+
 @pytest.mark.parametrize("source", [
     "開到兩台電腦自動入帳", "請不要開兩台電腦自動入帳。", "兩台電腦自動入帳了嗎？",
     "如果開到兩台電腦自動入帳，移到剩六把了。",
@@ -210,7 +328,8 @@ def test_other_language_pairs_are_inactive():
 
 
 @pytest.mark.parametrize("source", [
-    REPORT, PLAN,
+    REPORT, PLAN, NOTICE, REMINDER, "@All " + MONITOR + "\n\n" + PLAN,
+    "@Dedi " + MONITOR.replace("四小時", "每6小時") + "\n" + REQUEST.replace("172", "169噸") + " 🙏",
     "@Dedi 開到三台電腦自動入帳，移到剩8捆了，看看能不能再多包2把讓帳入到8:45。",
     "@Budi 四台電腦已在自動入帳，系統裡只剩12捆待移出，嘗試再多包幾捆讓系統入帳持續到19:05。 🙏",
     "@Dedi 開到4台電腦自動入帳，移到剩3把了，看能不能再多包4捆讓帳入到7:30。",

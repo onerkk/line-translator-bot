@@ -2038,7 +2038,8 @@ def validate_translation(
         glossary_pairs=tuple(tuple(pair) for pair in glossary_pairs),
         require_paragraph_fidelity=bool(require_paragraph_fidelity),
         station_policy=(factory_station_catalog.fingerprint(), factory_station_catalog.ba_antecedent(source)),
-        chat_policy=chat_notice_semantics.factory_chat_wording.validation_scope(source),
+        chat_policy=(chat_notice_semantics.factory_chat_wording.validation_scope(source),
+                     chat_notice_semantics.factory_monitoring_notice.source_clock(source)),
         entity_policy=tuple((fact["source"], fact["kind"], tuple(fact["targets"]),
                              tuple(terminology_module.source_aliases(fact["row"])))
                             for fact in terminology_module.factory_entity_facts(source, src_lang)),

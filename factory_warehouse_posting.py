@@ -7,7 +7,7 @@ a different object from 入 + tonnage, 入庫 or 入帳.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import re
 import unicodedata
 
@@ -15,7 +15,7 @@ import factory_quantity_semantics as quantities
 from translation_mentions import split_message
 from translation_request_cache import memoize
 
-BUILD_ID = "2026-12-24.1-warehouse-posting"
+BUILD_ID = "2026-12-24.2-warehouse-posting"
 
 _DIGIT = r"[一二兩两三四五六七八九]"
 _COUNT = rf"(?:[1-9]\d{{0,2}}|{_DIGIT}?十{_DIGIT}?|{_DIGIT})"
@@ -42,21 +42,42 @@ _GOAL = re.compile(
     rf"(?P<period>早上|上午|下午|晚上)?(?P<h>{_CLOCK_PART})"
     rf"(?:[點点時时](?:(?P<half>半)|(?P<m>{_CLOCK_PART})分?)?|[:.](?P<mm>\d{{2}}))")
 _PERIOD = {"早上": "pagi", "上午": "pagi", "下午": "sore", "晚上": "malam"}
-_SHIFTS = {"早班": "pagi", "中班": "tengah", "小夜班": "sore", "大夜班": "malam", "夜班": "malam"}
+_SHIFTS = {"早班": "pagi", "中班": "tengah", "小夜班": "sore", "大夜班": "malam", "夜班": "malam", "晚班": "malam"}
 _PRODUCT = r"[異异]型棒"
 _PRIORITY = re.compile(
     rf"(?:{_POLITE})?(?P<shift>{'|'.join(_SHIFTS)}){_POLITE}{{0,2}}"
     rf"(?:(?:[優优]先|先)(?:安排)?(?:入|包[裝装]?){_PRODUCT}|{_PRODUCT}(?:[優优]先|先)(?:入|包[裝装]?))")
+_ESTIMATE = r"(?:抓在?|大概|大[約约]|[約约]|[預预][計计]|估[計计])"
+_REACH = r"(?:入[到至]|[達达]到)"
 _TOTAL = re.compile(
-    r"(?:[當当]天|今天|今日|日)(?:[總总])?入[庫库]量(?:抓在?|大概|大[約约]|[約约]|[預预][計计]|估[計计])"
+    rf"(?P<preface>{_POLITE}{{1,2}})?(?:[當当]天|今天|今日|日)[總总]?入[庫库]量(?P<request>{_POLITE}{{1,2}})?"
+    rf"(?:(?P<exact>{_REACH})|{_ESTIMATE}(?:{_REACH})?|{_REACH}{_ESTIMATE})"
     r"(?P<lo>\d{1,4})(?:[噸吨])?(?:[~〜至到–—-](?P<hi>\d{1,4})[噸吨]?)?")
+# The tool is named in a time condition. It does not order a computer
+# startup or describe an automatic posting already in progress.
+_BEFORE_TOOL = re.compile(
+    r"在?(?:(?:[開开]始)?使用|[啟启]用)(?:包[裝装])?[輔辅]助"
+    r"(?:工具(?:[協协]助)?(?:系[統统])?)?入[帳账]之?前")
+_OPERATORS = (r"(?:各|每一?)(?:[個个])?站的?[電电][腦脑]"
+              r"(?:手|操作[員员]|操作人[員员])")
+_WHEN = r"入[庫库][時时][間间]"
+_INTERVAL = rf"(?:每(?:隔)?)?(?P<n>{_COUNT})(?:[個个])?小[時时]的?入[庫库]量"
+_AND = r"(?:跟|和|與|与|以及|及|、)"
+_ATTENTION = rf"(?:再{_POLITE}{{0,2}}|{_POLITE}{{0,2}}再?)(?:注意|留意)(?:一下)?"
+# 注意 can precede or follow the pair, and either metric can be first.
+# The two conditionals require one action and both metrics exactly once.
+_MONITOR = re.compile(
+    rf"(?:(?:[請请]|麻[煩烦])?(?P<operators>{_OPERATORS}))?"
+    rf"(?P<action_first>{_ATTENTION})?"
+    rf"(?P<time_first>{_WHEN}{_AND})?{_INTERVAL}(?(time_first)|{_AND}{_WHEN})"
+    rf"(?(action_first)|{_ATTENTION})")
 _CUT = re.compile(
     r"[,。;!\r\n]+|(?<!\d)\.|\.(?!\d)"
     r"|(?<=[帳账])(?=(?:目前|系[統统]|移到|[轉转]到))"
     r"|(?<=[把捆了出])(?=(?:看看?|再多|[嘗尝][試试]))")
 _TARGET_CUT = re.compile(
     r"[。;!?\r\n]+|(?<!\d)\.|\.(?!\d)|,\s*(?=(?:coba|tolong kemas|di sistem)\b)"
-    r"|(?:(?<=khusus)|(?<=dulu)|(?<=dahulu)),\s*(?=(?:usahakan|total|jumlah|target|perkiraan)\b)")
+    r"|(?:(?<=khusus)|(?<=dulu)|(?<=dahulu)),\s*(?=(?:usahakan|total|jumlah|target|perkiraan|tolong pastikan)\b)")
 _BUNDLE = r"(?:bundel|bendel|ikat|ikatan)"
 _POSTING = r"\b(?:pencatatan|mencatat|tercatat|dicatat|input|diinput|menginput|posting|pembukuan)\b"
 # Belum dikeluarkan is pending. Tidak akan dikeluarkan denies the transfer.
@@ -68,8 +89,10 @@ _PHYSICAL_MOVE = (r"\b(?:secara fisik|diangkut|dikirim|dibawa|diangkat|dimuat|fo
                   r"(?:dari|ke|keluar) (?:dalam |luar |area )?(?:gudang|warehouse|truk|rak|lokasi penyimpanan))\b")
 _LIMIT = (r"\b(?:maksimal|maksimum|minimal|minimum|batas(?:nya)?|dibatasi|"
           r"paling (?:banyak|sedikit)|setidaknya|sekurang-kurangnya|kuota|jatah)\b")
-_WRONG_PERIOD = (r"\b(?:per hari|setiap hari|tiap hari|harian)\b"
-                 r"|(?<!semua )(?<!seluruh )\b(?:shift|shif|sif)\b")
+_APPROX = r"\b(?:sekitar|kira-kira|kurang lebih|berkisar|perkiraan|kira kira)\b|±"
+_WRONG_SCOPE = (r"\b(?:(?:per|setiap|tiap|masing-masing) (?:hari|orang|stasiun)|harian|jam)\b"
+                r"|(?<!semua )(?<!seluruh )\b(?:shift|shif|sif)\b"
+                r"|\bbatang (?:ber)?(?:profil|bentuk) khusus\b")
 _START = r"\b(?:nyalakan|hidupkan|aktifkan|buka|jalankan|gunakan|menyalakan|mengaktifkan)\b"
 
 
@@ -80,6 +103,7 @@ class _Claim:
     target: str
     required: tuple[str, ...]
     forbidden: str = _NEGATIVE
+    separator: str = " "
 
     def supported(self, clause):
         return (not re.search(self.forbidden, clause)
@@ -160,24 +184,74 @@ def _packing_claim(pack, goal):
                   required, _NEGATIVE + "|" + _STOPPED)
 
 
-def _plan_claims(priority, total):
+def _monitor_claim(monitor, before):
+    n, number = _count(monitor)
+    count = quantities._number_words(int(n)) if int(n) <= 10 and not monitor["n"].isdigit() else n
+    required = (
+        r"\b(?:perhatikan|memperhatikan|pantau|memantau|awasi|mengawasi)\b",
+        r"\bwaktu (?:pencatatan|input|entri)(?: data)? (?:pemasukan|masuk) (?:ke )?gudang\b",
+        r"\b(?:tonase|jumlah|total|berat) (?:yang )?(?:(?:tercatat|dicatat) )?"
+        r"(?:pemasukan|masuk) (?:ke )?gudang (?:per|setiap|tiap) " + number + r" jam\b",
+    )
+    forbidden = (_NEGATIVE + "|" + _LIMIT + r"|\b(?:otomatis|akuntansi|keuangan|truk|bongkar|muat)\b"
+                 r"|\b(?:stasiun|dari|ke) (?:490|801)\b")
+    if monitor["operators"]:
+        action = "para operator komputer di setiap stasiun diminta memperhatikan"
+        hint = "Computer operators at every station should watch"
+        required += (r"\b(?:petugas|operator) komputer (?:di )?(?:setiap|tiap|masing-masing|semua|seluruh) stasiun\b",)
+    else:
+        action = "tolong perhatikan"
+        hint = "Watch"
+        forbidden += r"|\b(?:komputer|operator|stasiun)\b"
+    instruction = (f"{action} waktu pencatatan masuk gudang dan tonase yang tercatat "
+                   f"masuk gudang setiap {count} jam.")
+    hint += f" warehouse entry recording times and the tonnage recorded in each {n}-hour interval."
+    if before:
+        hint = ("Before using the packing aid to record inventory in the system. "
+                "Keep this as a time condition, not an activation order. " + hint)
+        instruction = "Sebelum mulai menggunakan alat bantu pengemasan untuk mencatat stok di sistem, " + instruction
+        required += (
+            r"\bsebelum (?:mulai )?(?:menggunakan|memakai|penggunaan) alat bantu (?:pengemasan|packing)\b"
+            r".{0,30}\b(?:mencatat|pencatatan|menginput|input) (?:data |stok |persediaan )+(?:di|ke) sistem\b",
+        )
+    else:
+        instruction = instruction.capitalize()
+        forbidden += r"|\balat bantu\b"
+    return _Claim("entry_monitor", hint, instruction, required, forbidden)
+
+
+def _priority_claim(priority):
     period = _SHIFTS[priority["shift"]]
+    return _Claim("packing_priority", f"Shift {period} should prioritize packing the special-profile bars.",
+                  f"Shift {period}, tolong prioritaskan pengemasan batang profil khusus.",
+                  (rf"\bshift {period}\b", r"\b(?:\w*prioritas\w*|\w*utamakan|\w*dahulukan|lebih dulu|dulu)\b",
+                   r"\b(?:kemas|pengemasan|mengemas|dikemas|packing|pembungkusan)\b",
+                   r"\bbatang (?:ber)?(?:profil|bentuk) khusus\b"), _NEGATIVE + "|" + _POSTING)
+
+
+def _total_claim(total, separator=" "):
+    # 達到 alone can report an achieved result. A request marker makes
+    # this alternative a target like the local shorthand 入到.
+    if total["exact"] in ("達到", "达到") and not (total["preface"] or total["request"]):
+        return None
     low, high = total["lo"], total["hi"]
     amount = low + ("–" + high if high else "")
     value = low + (rf"\s*(?:ton\s*)?(?:[~–—-]|sampai|hingga|s/d)\s*{high}" if high else "")
-    return (
-        _Claim("packing_priority", f"Shift {period} should prioritize packing the special-profile bars.",
-               f"Shift {period}, tolong prioritaskan pengemasan batang profil khusus.",
-               (rf"\bshift {period}\b", r"\b(?:\w*prioritas\w*|\w*utamakan|\w*dahulukan|lebih dulu|dulu)\b",
-                r"\b(?:kemas|pengemasan|mengemas|dikemas|packing|pembungkusan)\b",
-                r"\bbatang (?:ber)?(?:profil|bentuk) khusus\b")),
-        _Claim("day_total", f"The approximate total warehouse intake for this one day across all shifts is {amount} ton.",
-               f"Usahakan total pemasukan gudang hari ini sekitar {amount} ton.",
-               (rf"(?<![\d.,]){value}\s*ton\b", r"\b(?:hari (?:ini|itu|tersebut)|seharian)\b",
-                r"\b(?:total|jumlah|keseluruhan)\b", r"\b(?:sekitar|kira-kira|kurang lebih|berkisar)\b|±",
-                r"\b(?:pemasukan|penerimaan|masuk)\b.{0,30}\bgudang\b"),
-               _NEGATIVE + "|" + _LIMIT + "|" + _WRONG_PERIOD),
-    )
+    required = (rf"(?<![\d.,~–—-]){value}\s*ton\b", r"\b(?:hari (?:ini|itu|tersebut)|seharian)\b",
+                r"\b(?:total|jumlah|keseluruhan)\b", r"\b(?:pemasukan|penerimaan|masuk)\b.{0,30}\bgudang\b")
+    forbidden = _NEGATIVE + "|" + _LIMIT + "|" + _WRONG_SCOPE
+    if not high:
+        forbidden += r"|\d+\D+\d+"  # No second endpoint or additional numeric scope.
+    if total["exact"]:
+        hint = f"Reach {amount} ton of total warehouse intake today across all shifts. This is a target."
+        target = f"Tolong pastikan total pemasukan gudang hari ini untuk semua shift mencapai {amount} ton."
+        required += (r"\b(?:target(?:nya|kan)?|capai|mencapai|tercapai)\b",)
+        forbidden += "|" + _APPROX + r"|\b(?:sudah|telah|melebihi|lebih dari|kurang dari)\b"
+    else:
+        hint = f"The approximate total warehouse intake for this one day across all shifts is {amount} ton."
+        target = f"Usahakan total pemasukan gudang hari ini sekitar {amount} ton."
+        required += (_APPROX,)
+    return _Claim("day_total", hint, target, required, forbidden, separator)
 
 
 def _parse(source, src, tgt):
@@ -201,18 +275,34 @@ def _claims(body):
         return ()
     compact = re.sub(r"[ \t]+", "", body)
     compact = re.sub(r"(?<=班),(?=[幫帮優优先請请])", "", compact)
-    parts = [p for p in _CUT.split(compact) if p]
+    compact = re.sub(rf"({_OPERATORS}),", r"\1", compact)
+    compact = re.sub(rf"({_WHEN}|入[庫库]量),(?={_ATTENTION})", r"\1", compact)
+    # Keep line breaks on the claims they introduce. A single instruction
+    # can still span multiple source fragments, e.g. a condition and request.
+    parts = [(p, re.sub(r"[^\r\n]", "", sep) or " ")
+             for p, sep in zip(_CUT.split(compact), ["", *_CUT.findall(compact)]) if p]
     rows = []
     i = 0
     while i < len(parts):
-        part = parts[i]
-        following = parts[i + 1] if i + 1 < len(parts) else ""
+        part, separator = parts[i]
+        following, next_sep = parts[i + 1] if i + 1 < len(parts) else ("", " ")
         previous = rows[-1].kind if rows and rows[-1] else ""
+        offset = len(rows)
         i += 1
-        if (priority := _PRIORITY.match(part)) and (total := _TOTAL.fullmatch(part[priority.end():] or following)):
-            rows.extend(_plan_claims(priority, total))
-            if priority.end() == len(part):
+        if before := _BEFORE_TOOL.match(part):
+            monitor = _MONITOR.fullmatch(part[before.end():] or following)
+            rows.append(_monitor_claim(monitor, True) if monitor else None)
+            if monitor and before.end() == len(part):
                 i += 1
+        elif monitor := _MONITOR.fullmatch(part):
+            rows.append(_monitor_claim(monitor, False))
+        elif (priority := _PRIORITY.match(part)) and (total := _TOTAL.fullmatch(part[priority.end():] or following)):
+            separate = priority.end() == len(part)
+            rows.extend((_priority_claim(priority), _total_claim(total, next_sep if separate else " ")))
+            if separate:
+                i += 1
+        elif (total := _TOTAL.fullmatch(part)) and total["exact"]:
+            rows.append(_total_claim(total))
         elif pc := _COMPUTERS.fullmatch(part):
             rows.append(_computer_claim(pc, _PENDING.fullmatch(following)))
         elif pending := _PENDING.fullmatch(part):
@@ -225,6 +315,8 @@ def _claims(body):
                 i += 1
         else:
             rows.append(None)
+        if offset and separator != " " and rows[offset]:
+            rows[offset] = replace(rows[offset], separator=separator)
     return tuple(rows)
 
 
@@ -237,7 +329,7 @@ def direct(source, src, tgt) -> str:
     prefix, rows, tail = _parse(str(source or ""), src, tgt)
     if not rows or not all(rows):
         return ""
-    return prefix + " ".join(row.target for row in rows) + tail
+    return prefix + "".join((row.separator if i else "") + row.target for i, row in enumerate(rows)) + tail
 
 
 def issues(source, candidate, src, tgt) -> list[str]:
@@ -254,7 +346,14 @@ def issues(source, candidate, src, tgt) -> list[str]:
     if all(rows) and re.search(r"[?？@]", body):
         return ["warehouse_posting:changed_intent"]
     text = re.sub(r"[ \t]+", " ", unicodedata.normalize("NFKC", body).lower())
-    clauses = _TARGET_CUT.split(text)
+    if prefix and re.match(r"\s*[,，:：]?\s*(?:dan|and|bersama|dengan)\b", text):
+        return ["warehouse_posting:mention_as_actor"]
+    clauses = [c.strip() for c in _TARGET_CUT.split(text) if c.strip()]
+    if all(rows) and len(clauses) == len(rows):
+        return list(dict.fromkeys("warehouse_posting:" + row.kind for row, clause in zip(rows, clauses)
+                                  if not row.supported(clause)))
+    if all(rows) and len(clauses) > len(rows):
+        return ["warehouse_posting:unsupported_clause"]
     return list(dict.fromkeys("warehouse_posting:" + row.kind for row in rows
                               if row and not any(row.supported(c) for c in clauses)))
 

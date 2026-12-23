@@ -19,7 +19,7 @@ import unicodedata
 import conversation_context
 import translation_mentions
 
-BUILD_ID = "2026-11-19.1-evidence-bound-numbers"
+BUILD_ID = "2026-12-24.2-equipment-display"
 _PATH = Path(__file__).with_name("factory_station_data.json")
 
 
@@ -437,9 +437,149 @@ def translation_issues(source, candidate, src, tgt):
         prior = ba_antecedent(source) if src == "zh" else ""
         if occurrences and all(_is_value(source_prose, *match.span(), prior) for match in occurrences):
             issues.append("factory_station:quantity_as_identifier:" + fact["code"])
+    # A code alone cannot resolve a conflict between ERP entries. Only
+    # compare labels when the source and translation both specify one.
+    if re.search(r"[A-Za-z]\d", source_prose):
+        labelled = _explicit_equipment(source_prose)
+        if labelled:
+            actual = _explicit_equipment(_prose(candidate))
+            for code, processes in labelled.items():
+                seen = actual.get(code)
+                if seen and (processes - seen) and (seen - processes):
+                    issues.append("factory_station:equipment_process_changed:" + code)
     missing_specs = _specs(source) - _specs(candidate)
     issues.extend("factory_station:specification_changed:" + spec for spec in missing_specs)
     return list(dict.fromkeys(issues))
+
+
+@lru_cache(maxsize=4)
+def _display_names(path, stamp, size):
+    """Index shop labels that share a visible code with another ERP row.
+
+    A row can have a longer storage key than the short code printed in its
+    Chinese name. Expose only the original display code to the translator.
+    """
+    entries = _read(path, stamp, size)["equipment"]
+    result = {}
+    for key, row in entries.items():
+        label = row["zh"].removesuffix(" " + key)
+        match = re.fullmatch(r"([A-Z]+\d+)([\u3400-\u9fff]+機)", label)
+        if not match or match[1] == key or match[1] not in entries:
+            continue
+        code, process = match.groups()
+        id_label = row["id"].removesuffix(" (" + key + ")").removesuffix(" " + key)
+        id_label = id_label.removesuffix(" " + code)
+        if not id_label.startswith("Mesin "):
+            continue
+        result.setdefault(code, []).append({
+            "station": row["station"], "zh": label, "id": f"{id_label} {code}",
+            "zh_process": process, "id_process": id_label.removeprefix("Mesin "),
+        })
+    for code, options in result.items():
+        default = entries[code]
+        options.append({
+            **default, "zh_process": default["zh"].removesuffix(" " + code),
+            "id_process": default["id"].removeprefix("Mesin ").removesuffix(" " + code),
+        })
+    return result
+
+
+def _display_index():
+    stat = _PATH.stat()
+    return _display_names(str(_PATH), stat.st_mtime_ns, stat.st_size)
+
+
+def _process_for_display(text, match, rows):
+    """Return a unique adjacent process and its span, never an unrelated label."""
+    base = max(0, match.start() - 48)
+    left = text[base:match.start()].rstrip(" \t")
+    right = text[match.end():match.end() + 48].lstrip(" \t")
+    after = min(len(text), match.end() + 48) - len(right)
+    folded = str.maketrans("抛机", "拋機")
+    hits = []
+    for row in rows:
+        zh = row["zh_process"]
+        if left.translate(folded).endswith(zh):
+            hits.append((row, (base + len(left) - len(zh), base + len(left))))
+        if right.translate(folded).startswith(zh):
+            hits.append((row, (after, after + len(zh))))
+        process = re.escape(row["id_process"]).replace(r"\ ", r"[ \t]+")
+        if prev := re.search(r"\b" + process + r"$", left, re.I):
+            hits.append((row, (base + prev.start(), base + prev.end())))
+        if following := re.match(r"(?:mesin[ \t]+)?(" + process + r")\b", right, re.I):
+            hits.append((row, (after + following.start(1), after + following.end(1))))
+    return hits[0] if len(hits) == 1 else (None, None)
+
+
+@lru_cache(maxsize=4)
+def _equipment_pattern(codes):
+    choices = "|".join(map(re.escape, sorted(codes, key=len, reverse=True)))
+    return re.compile(r"(?<![A-Za-z0-9_])(?:" + choices + r")(?![A-Za-z0-9_]|-[A-Za-z0-9])", re.I | re.ASCII)
+
+
+def _resolved_equipment(text):
+    entries, displays = catalog()["equipment"], _display_index()
+    matches = []
+    for match in _equipment_pattern(tuple(entries)).finditer(text):
+        code = match[0].upper()
+        row, label = _process_for_display(text, match, displays[code]) if code in displays else (None, None)
+        matches.append((match.span(), code, entries[code], row, label))
+    # A single process between two IDs cannot be safely assigned twice.
+    usage = Counter(item[-1] for item in matches if item[-1])
+    for span, code, default, row, label in matches:
+        if label and usage[label] > 1:
+            row = label = None
+        yield span, code, default, row, label
+
+
+def _explicit_equipment(text):
+    result = {}
+    for _, code, _, explicit, _ in _resolved_equipment(text):
+        if explicit:
+            result.setdefault(code, Counter())[explicit["zh_process"]] += 1
+    return result
+
+
+def equipment_mentions(text):
+    """Non-overlapping display or default ERP rows, in source order."""
+    for span, code, default, explicit, _ in _resolved_equipment(text):
+        row = {k: explicit[k] for k in ("station", "zh", "id")} if explicit else default
+        yield span, code, row
+
+
+def _single_labels(text):
+    # Preserve original character offsets, even around full-width punctuation.
+    found = {}
+    for _, code, _, row, label in _resolved_equipment(_prose(text, normalize=False)):
+        found[code] = (row, label) if code not in found and row else None
+    return {code: pair for code, pair in found.items() if pair}
+
+
+def canonicalize_equipment(source, candidate, src, tgt):
+    """Correct just the conflicting label of a uniquely paired machine."""
+    if ((_lang(src), _lang(tgt)) not in {("id", "zh"), ("zh", "id")} or not candidate
+            or not re.search(r"[A-Za-z]\d", str(source or ""))):
+        return candidate
+    expected = _single_labels(source)
+    if not expected:
+        return candidate
+    replacements = []
+    key = _lang(tgt) + "_process"
+    for code, (row, (start, end)) in _single_labels(candidate).items():
+        if code not in expected or row[key] == expected[code][0][key]:
+            continue
+        phrase = candidate[start:end]
+        if re.sub(r"[ \t]+", " ", phrase).lower() != row[key].lower():
+            continue
+        new = expected[code][0][key]
+        if phrase.isupper():
+            new = new.upper()
+        elif phrase.istitle():
+            new = new.title()
+        replacements.append((start, end, new))
+    for start, end, new in sorted(replacements, reverse=True):
+        candidate = candidate[:start] + new + candidate[end:]
+    return candidate
 
 
 def build_prompt(source, src, tgt):
@@ -453,18 +593,16 @@ def build_prompt(source, src, tgt):
         rows.append({key: fact[key] for key in ("code", "role", "event", "names_zh", "names_id", "departments")})
     spans = []
     equipment_spans = []
-    for code, row in sorted(data["equipment"].items(), key=lambda item: -len(item[0])):
-        for match in re.finditer(r"(?<![A-Za-z0-9_])" + re.escape(code) + r"(?![A-Za-z0-9_])", text, re.I):
-            if any(match.start() < end and match.end() > start for start, end in equipment_spans):
-                continue
-            equipment_spans.append(match.span())
-            ambiguity = data.get("equipment_ambiguities", {}).get(code)
-            if ambiguity:
-                rows.append({"equipment": code, "station_options": ambiguity["stations"],
-                             "process_requires_context": True})
-            else:
-                rows.append({"equipment": code, **row})
-            break
+    for span, code, row in equipment_mentions(text):
+        equipment_spans.append(span)
+        ambiguity = data.get("equipment_ambiguities", {}).get(code)
+        if ambiguity:
+            fact = {"equipment": code, "station_options": ambiguity["stations"],
+                    "process_requires_context": True}
+        else:
+            fact = {"equipment": code, **row}
+        if fact not in rows:
+            rows.append(fact)
     for name, row in sorted(data["names"].items(), key=lambda item: -len(item[0])):
         needle = name if src == "zh" else row["id"]
         pattern = re.escape(needle) if src == "zh" else r"(?<![A-Za-z])" + re.escape(needle) + r"(?![A-Za-z])"

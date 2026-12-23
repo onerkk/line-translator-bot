@@ -75,3 +75,30 @@ def test_clock_context_keeps_an_explicit_quote(runtime,tmp_path):
     assert any('source_event_clock' in m['content'] for m in messages)
     assert any('下午休息結束要回現場' in m['content'] for m in messages)
     assert 'source_event_clock' not in cc.prompt_rules(None)
+
+
+@pytest.mark.parametrize("source", [
+    "早上 0630～0800", "今天 0630 至 0800 交接", "預計明日 0710-0825",
+    "上班時間為 0800〜1630", "0830～0900 可以去廠務登記尺寸", "0630到0800，拋光設備不要被看到停機。",
+    "今日工單0630～0800，明天早上0810～0900處理", "今天料號0630～0800。1300～1400集合",
+])
+def test_event_clock_belongs_to_a_local_scheduling_window(tmp_path, source):
+    data = snapshot(tmp_path, source=source)
+    assert cc.event_clock(data)["sent_at"] == "2026-10-17T17:46+08:00"
+    assert cc.fingerprint(data) != cc.fingerprint(snapshot(tmp_path, 5, source))
+
+
+@pytest.mark.parametrize("source", [
+    "今日工單0630～0800", "今日工單號碼：0630～0800需要下班前交接", "早上料號0630～0800", "今日爐號0630至0800。",
+    "今天上午規格 0630～0800", "今日規格範圍為0630～0800，明天保養", "今日規格0630～0800.00 mm",
+    "今日入庫量大概0630～0800", "今日0630～0800捆", "明早0630～0800公斤", "上班前先做0630～0800支",
+    "今日數量0630～0800件", "今天0630～0800 kg", "今早0630～0800是料號", "今天長度0630～0800毫米",
+    "今天0630～0800噸", "早班0630～0800把", "今天 0630～0800 筆", "早上#0630～0800",
+    "明天 A0630～0800", "晚上 10630～0800", "上午 0630～08001", "今日 0660～0800", "明早 0630～2500",
+    "今天開機。材料0630～0800", "當天有工單，0630～0800。下班見", "0630～0800",
+])
+def test_non_clock_range_has_no_clock_prompt_or_cache_key(tmp_path, source):
+    data = snapshot(tmp_path, source=source)
+    assert not cc.event_clock(data)
+    assert "source_event_clock" not in cc.prompt_data(data)
+    assert cc.fingerprint(data) == ""

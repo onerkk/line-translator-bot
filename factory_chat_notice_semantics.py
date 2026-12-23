@@ -18,6 +18,9 @@ import factory_hold_notice
 import factory_polishing_inventory
 import factory_polishing_settings
 import factory_quality_relations
+import factory_equipment_operator
+import factory_material_processing
+import factory_monitoring_notice
 import factory_notice_roles
 import factory_shift_reports
 import factory_storage_flow
@@ -27,7 +30,9 @@ from translation_request_cache import memoize
 
 # The same modules supply generation hints, local repairs and raw-candidate
 # diagnostics. Validation alone must never turn a bad stored candidate into a hit.
-_REPORT_RULES = (factory_warehouse_posting, factory_storage_flow, factory_notice_roles, factory_shift_reports)
+_REPORT_RULES = (factory_warehouse_posting, factory_storage_flow, factory_notice_roles,
+                 factory_shift_reports, factory_material_processing, factory_monitoring_notice,
+                 factory_equipment_operator)
 _BASE_RULES = (factory_chat_wording, factory_grinding_pass, factory_quality_relations,
           factory_polishing_settings, factory_polishing_inventory, factory_hold_notice)
 _RULES = (*_BASE_RULES, *_REPORT_RULES)
@@ -57,8 +62,14 @@ def _sentences(text):
     return [part.strip() for part in _BOUNDARY.split(text.strip()) if part.strip()]
 
 
-@memoize
 def _report_plan(source, src, tgt):
+    # A substring is not a registered source form. Resolve the original clock
+    # once on the whole turn and bind it to both the cache key and its use.
+    return _plan_with_clock(source, src, tgt, factory_monitoring_notice.source_clock(source))
+
+
+@memoize
+def _plan_with_clock(source, src, tgt, sent_at):
     """Cover the entire turn with the longest independently understood claims.
 
     One report can span sentences, e.g. a full rack followed by the completed
@@ -80,9 +91,10 @@ def _report_plan(source, src, tgt):
         for end in range(count, pos, -1):
             chunk = source[stops[pos]:stops[end]].strip()
             for index, rule in enumerate(_REPORT_RULES):
-                target = rule.direct(chunk, src, tgt)
+                options = {"sent_at": sent_at} if rule is factory_monitoring_notice else {}
+                target = rule.direct(chunk, src, tgt, **options)
                 if target:
-                    plan.append((index, chunk, target))
+                    plan.append((index, chunk, target, options))
                     pos = end
                     break
             else:
@@ -97,30 +109,48 @@ def capacity_reports(source):
     """Return only capacity spans, leaving other commands visible to audit."""
     if factory_storage_flow.capacity_report(source):
         return (source,)
-    return tuple(chunk for i, chunk, _ in _report_plan(source, "zh", "id")
+    return tuple(chunk for i, chunk, _, _ in _report_plan(source, "zh", "id")
                  if _REPORT_RULES[i] is factory_storage_flow and factory_storage_flow.capacity_report(chunk))
 
 
 def _render(plan, source, tgt):
     sep = "\n" if "\n" in source else "" if tgt.startswith("zh") else " "
-    return sep.join(target for _, _, target in plan)
+    return sep.join(target for _, _, target, _ in plan)
 
 
 def _plan_issues(plan, candidate, src, tgt):
     """Compare each target span to its own source, never a donor sentence."""
     parts = _sentences(candidate)
     offset, errors = 0, []
-    for index, chunk, target in plan:
+    for index, chunk, target, options in plan:
         end = offset + len(_sentences(target))
         span = " ".join(parts[offset:end])
         if not span:
             errors.append("factory_chat_notice:incomplete_report")
             break
-        errors.extend(_REPORT_RULES[index].issues(chunk, span, src, tgt))
+        errors.extend(_REPORT_RULES[index].issues(chunk, span, src, tgt, **options))
         offset = end
     if offset != len(parts):
         errors.append("factory_chat_notice:unaligned_reports")
     return errors
+
+
+def actor_names(source):
+    """Source-bound identities only. Never infer a person from the translation."""
+    if not source or not re.search(r"(?:[開开]|操作)的|[會会]\s*(?:[進进過过])?[來来]", source):
+        return []
+    # Reuse the same complete segmentation as validation. Do not exempt
+    # names found in a coincidental substring or an unmatched extra clause.
+    plan = _report_plan(source, "zh", "id")
+    chunks = (chunk for i, chunk, _, _ in plan if _REPORT_RULES[i] in (
+        factory_equipment_operator, factory_monitoring_notice)) if plan else (source,)
+    names = []
+    for chunk in chunks:
+        name = (factory_equipment_operator.operator_name(chunk)
+                or factory_monitoring_notice.arrival_name(chunk))
+        if name:
+            names.append(name)
+    return names
 
 
 def direct(source, src, tgt):
@@ -198,8 +228,8 @@ def build_prompt(source: Any, src_lang: str, tgt_lang: str) -> str:
     facts = source_facts(source, src_lang, tgt_lang)
     plan = _report_plan(str(source or ""), src_lang, tgt_lang)
     lines = [hint for rule in (_BASE_RULES if plan else _RULES) for hint in rule.hints(source, src_lang, tgt_lang)]
-    for index, chunk, _ in plan:
-        lines.extend(_REPORT_RULES[index].hints(chunk, src_lang, tgt_lang))
+    for index, chunk, _, options in plan:
+        lines.extend(_REPORT_RULES[index].hints(chunk, src_lang, tgt_lang, **options))
     if not plan:
         lines.extend(_context_hints(str(source or ""), src_lang, tgt_lang))
     if facts.get("broadcast"):
