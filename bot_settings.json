@@ -2,9 +2,9 @@
   "_meta": {
     "app_version": "v3.50.0-claude-5-5-gpt-6-prompt-cache-root-fix-2026-10-20",
     "schema_version": 8,
-    "state_hash": "1b035de14a5257fe72a1e9800f6fe89ccc238faf42ab38e45bd078559fd584c6",
-    "updated_at_iso": "2026-12-15T01:42:24.089112+00:00",
-    "updated_at_unix": 1797298944.0891118
+    "state_hash": "4f7b4f39476c5ed391711d56b8cf9baf8949f9a905480d062674141a0e39eaa4",
+    "updated_at_iso": "2026-12-25T00:45:22.676324+00:00",
+    "updated_at_unix": 1798159522.6763237
   },
   "ab_test_enabled": false,
   "admin_users": {
@@ -156,7 +156,7 @@
       "gpt-6-luna": "gemini-3.1-flash-lite",
       "gpt-6.1-sol": "gemini-2.5-flash"
     },
-    "last_updated": "2026-12-15 00:07:55",
+    "last_updated": "2026-12-23 17:05:12",
     "model_mapping": {
       "gpt-4.1": "claude-sonnet-5-5",
       "gpt-4.1-mini": "claude-haiku-5-5",
@@ -196,15 +196,15 @@
     "commands": 19,
     "followers": 1,
     "image_translations": 4,
-    "oai_cache_write": 198318,
-    "oai_cached": 44115,
-    "oai_cost_usd": 0.563776655,
-    "oai_input": 613874,
-    "oai_output": 9857,
-    "oai_reasoning": 1696,
-    "text_translations": 342,
-    "tokens_completion": 27313,
-    "tokens_prompt": 4848645,
+    "oai_cache_write": 237458,
+    "oai_cached": 50571,
+    "oai_cost_usd": 0.5705750550000002,
+    "oai_input": 666501,
+    "oai_output": 11617,
+    "oai_reasoning": 2934,
+    "text_translations": 355,
+    "tokens_completion": 29073,
+    "tokens_prompt": 4901272,
     "tokens_prompt_cached": 138368,
     "tokens_reasoning": 0,
     "voice_translations": 0,
@@ -399,14 +399,14 @@
   "gemini_model_upgrade": "gemini-2.5-flash",
   "group_api_usage": {
     "C28bb7127640539f3c1bc743ecdf61a24": {
-      "cache_read": 0,
-      "cache_write": 9517,
-      "cost_usd": 0.014285025,
+      "cache_read": 3215,
+      "cache_write": 22377,
+      "cost_usd": 0.016487574999999997,
       "model": "gpt-6-luna",
       "provider": "openai",
       "reasoning": 31,
-      "tokens_completion": 308,
-      "tokens_prompt": 11257
+      "tokens_completion": 529,
+      "tokens_prompt": 30570
     },
     "C6c708f629dd38d6864669ecacf7712f4": {
       "cache_read": 6404,
@@ -436,14 +436,14 @@
       "tokens_prompt": 55512
     },
     "Cf5e2ea027bb3db193677e7ef3b51adea": {
-      "cache_read": 22297,
-      "cache_write": 121368,
-      "cost_usd": 2.121861400000001,
+      "cache_read": 25538,
+      "cache_write": 147648,
+      "cost_usd": 2.126457250000001,
       "model": "gpt-6-luna",
       "provider": "openai",
-      "reasoning": 1540,
-      "tokens_completion": 12456,
-      "tokens_prompt": 2175809
+      "reasoning": 2778,
+      "tokens_completion": 13995,
+      "tokens_prompt": 2209123
     },
     "__dm__": {
       "tokens_completion": 42,
@@ -3369,7 +3369,7 @@
     "Udf71d63c9e7e225acbb13015cf4e4660": "https://sprofile.line-scdn.net/0ha5BvVHfmPhpvDyFNeI5AJB9fPXBMfmcIFjokeA4IZH0GaCsZETslKVINNC4CPn9ESzkkdA9cMitNTzAKIQwsPz1qEk4ybyw2NxZ3GjJJC2szWT4qRQ4rexsMJlY0SH82CG8jEgJ_FUMwSXk1GjwzDiJfCG4gdhAUFVhSTGo9UJkADUlPQmh5eVMIYy3R",
     "Uf06787ceefc8da42cb0edd6a252a009a": "https://sprofile.line-scdn.net/0h2En_QR08bWpDJnyirqUTFTN2bgBgVzR4aRAnXH8vMVN_ECpoOBckBXB1ZlMtFyg9aUhxWHd2NglPNRoMXXCRXkQWMFt_Hi81aEMljw",
     "Uf42a7e934d7baa697797662c31721c08": "https://sprofile.line-scdn.net/0hfUomAvwPOXpCFCUsXDJHRDJEOhBhZWBoPnV1HXYXZBotIXcsbiB-FH9AZkl8cXl5ZiVySSJDZxhgJX9SCyA0dywdPxhjJDlzCXF_QClKBhclQSVyEAUhfTVkMwg_JQRMMCcSVR9tDiQZdgh5PA1yeSVQLzYlewVnCENVLEcmV_ktFk4vb3N-GX4TZE38",
-    "Uff3f3fd8afbec93efe07adea31a70dd6": "https://sprofile.line-scdn.net/0hu8THoqPPKhd5MTqgpc5UaAlhKX1aQHMFUFI2d0QzdyVMB2kUUF5jJEw0IHVEBGxCUlU2cE9lfCJ1Il1xZ2fWI34BdyZFCWhIUlRi8g"
+    "Uff3f3fd8afbec93efe07adea31a70dd6": "https://sprofile.line-scdn.net/0hmMcZfXSsMmJOIy8tu6lMXD5zMQhtUmtwZ0AuAnMhb1B7FXFhZ0x7UXsmOABzFnQ3ZUcuBXh3ZFdsczU1IjgfTD58cBkaZzAyOyZ-Zg5fbVUkDyxWKUF4eyhXCygkbStLMBkhXTJRDBNvQw9HZxkqBQhmDxY0TnNTOHReNEsRXOEhIUU3Y0R1AXIkb1Xw"
   },
   "video_ocr_enabled": true,
   "vision_model": "gpt-6.1-sol",
