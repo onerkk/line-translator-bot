@@ -42,8 +42,8 @@ APE_ENABLED = True
 
 # 雙系統模型 mapping(APE 修錯需要好模型,品質優先)
 APE_MODEL_BY_PROVIDER = {
-    "openai": "gpt-6.1-sol",            # 長句修譯品質優先（2026-10 現行品質層）
-    "anthropic": "claude-sonnet-5-5",
+    "openai": "gpt-6.2-sol",            # 長句修譯品質優先（2026-10 現行品質層）
+    "anthropic": "claude-sonnet-5-6",
 }
 
 APE_TRIGGER_QE_SCORE = 70  # QE 分數 < 此值觸發 APE
@@ -267,7 +267,7 @@ def ape_set_config(enabled: Optional[bool] = None,
             APE_MODEL_BY_PROVIDER["openai"] = _aip.normalize_translation_model(
                 openai_model, _aip.DEFAULT_OPENAI_UPGRADE_MODEL)
         except Exception:
-            APE_MODEL_BY_PROVIDER["openai"] = "gpt-6.1-sol"
+            APE_MODEL_BY_PROVIDER["openai"] = "gpt-6.2-sol"
     if anthropic_model:
         try:
             import ai_provider as _aip

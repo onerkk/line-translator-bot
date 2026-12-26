@@ -169,8 +169,8 @@ def isolated_provider_context(monkeypatch):
     return app
 
 
-@pytest.mark.parametrize("mode,icl", [("messages", False), ("prompt", False), ("messages", True), ("prompt", True)])
-def test_actual_provider_receives_advisory_cases_and_reply_context_once(mode, icl, isolated_provider_context, monkeypatch):
+@pytest.mark.parametrize("loose_match", [False, True])
+def test_actual_provider_receives_advisory_cases_and_reply_context_once(loose_match, isolated_provider_context, monkeypatch):
     app = isolated_provider_context
     source = "先過磅，吊牌也核對一下。"
     target = "Timbang dahulu, lalu periksa label produk."
@@ -179,9 +179,7 @@ def test_actual_provider_receives_advisory_cases_and_reply_context_once(mode, ic
     contract = {"src": "zh", "tgt": "id", "has_risk": False, "risks": [], "reference_cases": rows}
     monkeypatch.setattr(app._tl, "semantic_contract", contract, raising=False)
     monkeypatch.setattr(app._tl, "quoted_context_source", "那捆棒材還沒核對標籤。", raising=False)
-    monkeypatch.setattr(app, "fewshot_mode", mode)
-    monkeypatch.setattr(app.icl_module, "ICL_ENABLED", True)
-    if icl:
+    if loose_match:
         monkeypatch.setattr(app._tl, "tm_references", [(98, "台車滿了", "Troli sudah penuh.")], raising=False)
     requests = []
     def later_validation_retrieval(*_args, **_kwargs):
@@ -198,13 +196,13 @@ def test_actual_provider_receives_advisory_cases_and_reply_context_once(mode, ic
     assert app.translate_openai(source, "zh", "id")
     assert len(requests) == 1
     prompt = "\n".join(str(row["content"]) for row in requests[0]["messages"])
-    assert prompt.count("<verified_translation_cases>") == 1
+    assert prompt.count("<similar_messages>\n") == 1
     assert prompt.count("請先秤重，再確認標籤。") == 1
-    assert prompt.count("<line_reply_context>") == 1
-    assert "那捆棒材還沒核對標籤。" in prompt
+    assert prompt.count("<context>\n") == 1
+    assert "[the message being answered] 那捆棒材還沒核對標籤。" in prompt
     assert source in requests[0]["messages"][-1]["content"]
-    if icl:
-        assert "Troli sudah penuh." in prompt
+    # Unreviewed machine output from the translation memory must not teach itself.
+    assert "Troli sudah penuh." not in prompt
 
 
 def test_reference_context_does_not_force_review_or_discard_verified_memory(isolated_provider_context, monkeypatch):

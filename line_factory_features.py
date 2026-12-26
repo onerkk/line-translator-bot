@@ -27,6 +27,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from linebot.v3.messaging import Message, TextMessage, FlexMessage, FlexContainer, QuickReply, QuickReplyItem, PostbackAction
 
 import line_quick_reply
+import line_card_design
 import line_message_ui
 import line_command_catalog
 import line_ack_reminders
@@ -507,12 +508,13 @@ class FactoryHub:
             record.get("group_id", ""), record.get("original", ""), record.get("menu_kind", "text"), requested=True)]
         if (record.get("reminder_minutes") and not record.get("reminder_stopped_at")
                 and record.get("reminder_state") != "no_pending"):
-            buttons.append(("🛑 停止提醒/Stop", "factory_stop"))
+            buttons.append(("停止提醒/Stop", "factory_stop"))
         buttons = [("查看回覆/Status" if action == "factory_receipts" else label, action) for label, action in buttons]
         return line_message_ui.notice_footer(token, buttons)
 
-    def _notice_card(self, token, text, record):
-        card = line_message_ui.notice_card(token, text, record, self._notice_footer(token, record))
+    def _notice_card(self, token, text, record, view=None):
+        card = line_message_ui.notice_card(token, text, record, self._notice_footer(token, record), view,
+                                           assets=line_card_design.asset_base())
         return FlexMessage(alt_text=self._short("作業確認：" + str(record.get("original") or text), 350),
                            contents=FlexContainer.from_dict(card))
 
@@ -801,12 +803,13 @@ class FactoryHub:
         except BadSignature as exc:
             raise PermissionError("連結已過期，請回 LINE 按「工廠工具」。 / Tautan kedaluwarsa; buka kembali dari LINE.") from exc
 
-    def _reply(self, event, text, *, url=None, notice=None, retry_suffix=""):
+    def _reply(self, event, text, *, url=None, notice=None, card=None, retry_suffix=""):
         if _QUIET_NOTICE_CONTROL.get():
             return  # Notice taps may never reach reply or push fallback.
         from linebot.v3.messaging import URIAction
         group, _ = source_ids(event)
-        msg = self._notice_card(notice["token"], text, notice) if notice else TextMessage(text=text)
+        msg = (Message.from_dict(card) if card else
+               self._notice_card(notice["token"], text, notice) if notice else TextMessage(text=text))
         if url:
             msg.quick_reply = QuickReply(items=[QuickReplyItem(action=URIAction(label="開啟/Buka", uri=url))])
         marker = _CONTROL_REPLY.set(True)
@@ -1113,12 +1116,14 @@ class FactoryHub:
         if not notice or not self._notice_manager(notice, uid):
             return True
         # Only an authorized, explicitly requested status may reply. Return a
-        # compact text snapshot, without re-posting the notice or native @ tags.
+        # compact snapshot, without re-posting the notice or native @ tags.
         notice = self._finish_answered_notice(notice, departed)
-        text = self._receipt_text(notice, "📋 回覆狀態 / Status jawaban", departed=departed, include_content=False)
+        view = self._receipt_view(notice, departed)
+        text = self._receipt_text(notice, "📋 回覆狀態 / Status jawaban", include_content=False, view=view)
+        card = line_message_ui.receipt_message(view, notice, assets=line_card_design.asset_base())
         marker = _QUIET_NOTICE_CONTROL.set(False)
         try:
-            self._reply(event, text)
+            self._reply(event, text, card=card if line_card_design.fits(card["contents"]) else None)
         finally:
             _QUIET_NOTICE_CONTROL.reset(marker)
         return True
@@ -1239,10 +1244,9 @@ class FactoryHub:
         return self.store.update(key, lambda row: line_ack_reminders.finish_if_no_pending(
             row, departed, now=time.time())) or notice
 
-    def _receipt_text(self, notice, heading, *, departed=None, include_content=True):
+    def _receipt_view(self, notice, departed=None):
+        """Who answered and who is missing, once, for the card and the text."""
         responses = line_ack_reminders.tracked_responses(notice)
-        selected = notice.get("recipient_scope") == "mentioned"
-        understood = [x["name"] for x in responses.values() if x["status"] == "understood"]
         if departed is None:
             try:
                 departed = self.store.get("members-left:" + notice["group_id"]) or {}
@@ -1254,28 +1258,37 @@ class FactoryHub:
         members = line_ack_reminders.tracked_members(notice)
         pending = [members[uid] for uid in line_ack_reminders.pending_ids(notice, departed)]
         sender_id = notice.get("sender_id") or (notice.get("factory_event") or {}).get("user_id", "")
-        sender = notice.get("sender_name") or self._member_name(notice["group_id"], sender_id)
-        text = (heading + "\n通知 / Pesan #" + notice["token"][:6] + "\n發起人 / Pengirim: " + sender +
+        selected = notice.get("recipient_scope") == "mentioned"
+        notes = []
+        unknown = line_ack_reminders.unknown_member_count(notice, departed)
+        if unknown is None:
+            notes.append(("info", "名單完整性尚未確認；目前只列出已辨識成員，尚無法確認全群是否都已列入。\n"
+                         "Kelengkapan daftar belum terkonfirmasi; hanya anggota yang sudah dikenal yang ditampilkan."))
+        elif unknown > 0:
+            notes.append(("warn", "名單不完整；另有 " + str(unknown) + " 人尚未取得身分，未列於上方名單。\n"
+                         "Daftar belum lengkap; identitas " + str(unknown) + " anggota belum tersedia dan belum tercantum di atas."))
+        if not pending:
+            notes.append(("ok", "指定成員未回覆為 0。\nSemua anggota yang ditunjuk sudah menjawab atau keluar dari grup."
+                          if selected else "已知成員未回覆為 0。\nTidak ada anggota yang diketahui belum menjawab."))
+        if not pending and notice.get("reminder_state") == "no_pending":
+            notes.append(("ok", "此通知已自動停止提醒。\nPengingat untuk pemberitahuan ini dihentikan otomatis."))
+        if notice.get("reminder_stopped_at"):
+            notes.append(("stop", "此通知已停止提醒。 / Pengingat dihentikan."))
+        return {"understood": [x["name"] for x in responses.values() if x["status"] == "understood"],
+                "pending": pending, "selected": selected, "notes": notes,
+                "sender": notice.get("sender_name") or self._member_name(notice["group_id"], sender_id)}
+
+    def _receipt_text(self, notice, heading, *, departed=None, include_content=True, view=None):
+        view = view or self._receipt_view(notice, departed)
+        understood, pending = view["understood"], view["pending"]
+        text = (heading + "\n通知 / Pesan #" + notice["token"][:6] + "\n發起人 / Pengirim: " + view["sender"] +
                 (("\n" + self._short(notice.get("original"), 160) +
                   "\n" + self._short(notice.get("translated"), 220)) if include_content else "") +
                 "\n\n✅ 了解/Paham (" + str(len(understood)) + "): " + self._short("、".join(understood) or "—", 300) +
-                ("\n⏳ 指定成員未回覆/Belum menjawab (" if selected else "\n⏳ 已知成員未回覆/Belum menjawab (") +
+                ("\n⏳ 指定成員未回覆/Belum menjawab (" if view["selected"] else "\n⏳ 已知成員未回覆/Belum menjawab (") +
                 str(len(pending)) + "): " + self._short("、".join(pending) or "—", 300))
-        unknown = line_ack_reminders.unknown_member_count(notice, departed)
-        if unknown is None:
-            text += ("\nℹ️ 名單完整性尚未確認；目前只列出已辨識成員，尚無法確認全群是否都已列入。\n"
-                     "Kelengkapan daftar belum terkonfirmasi; hanya anggota yang sudah dikenal yang ditampilkan.")
-        elif unknown > 0:
-            text += ("\n⚠️ 名單不完整；另有 " + str(unknown) + " 人尚未取得身分，未列於上方名單。\n"
-                     "Daftar belum lengkap; identitas " + str(unknown) + " anggota belum tersedia dan belum tercantum di atas.")
-        if not pending:
-            text += ("\n✅ 指定成員未回覆為 0。\nSemua anggota yang ditunjuk sudah menjawab atau keluar dari grup."
-                     if selected else "\n✅ 已知成員未回覆為 0。\nTidak ada anggota yang diketahui belum menjawab.")
-        if not pending and notice.get("reminder_state") == "no_pending":
-            text += "\n✅ 此通知已自動停止提醒。\nPengingat untuk pemberitahuan ini dihentikan otomatis."
-        if notice.get("reminder_stopped_at"):
-            text += "\n🛑 此通知已停止提醒。 / Pengingat dihentikan."
-        return self._short(text, 1900)
+        marks = {"info": "ℹ️ ", "warn": "⚠️ ", "ok": "✅ ", "stop": "🛑 "}
+        return self._short("\n".join([text] + [marks[tone] + line for tone, line in view["notes"]]), 1900)
 
     def station_catalog(self, group):
         result = {}

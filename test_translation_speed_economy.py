@@ -10,7 +10,6 @@ import pytest
 import app
 import ai_provider
 import conversation_context as cc
-import prompt_optimizer
 import translation_request_guard as guard
 from test_original_conversation_context import (
     isolated, pipeline, runtime, offline_transport, pair, CURRENT, GOOD, G, A, B,
@@ -189,31 +188,6 @@ def test_unapproved_results_and_exceptions_are_never_admitted(pipeline, monkeypa
     assert not guard._requests
 
 
-def test_tone_and_variants_follow_the_identical_stable_prefix():
-    source = '<role>Translator.</role><output_format>Only translation.</output_format>'
-    prompts = [prompt_optimizer.compile_translation_prompt(source, '請檢查標籤。', 'zh', 'id',
-               tone_instruction=tone, variant=variant)[0]
-               for tone, variant in [('friendly', 'default'), ('formal', 'formal')]]
-    boundary = '</translation_principles>'
-    assert prompts[0].split(boundary)[0] == prompts[1].split(boundary)[0]
-    assert 'friendly' in prompts[0].split(boundary)[1]
-    assert 'formal' in prompts[1].split(boundary)[1]
-
-
-def test_compiled_claude_keeps_full_source_rules_without_legacy_rewrapping():
-    compiled = prompt_optimizer.compile_translation_prompt(
-        '<role>Translator.</role><semantic_contract>I5 must stop; I15 must run.</semantic_contract>',
-        'I5停機，I15開機。', 'zh', 'id')[0]
-    result = ai_provider._wrap_system_prompt_xml(compiled, line_plain=True, role_strong=True,
-        output_tag=True, cot_tag=False, success_criteria=False)
-    assert result.startswith(compiled)
-    assert result.count('<role>') == 1
-    assert '<task>' not in result and '<rules>' not in result
-    assert 'I5 must stop; I15 must run.' in result
-    assert '<translation>...</translation>' in result
-    assert len(result) - len(compiled) < 250
-
-
 def test_structured_output_is_checked_as_translation_not_json(pipeline, monkeypatch):
     monkeypatch.setattr(app, 'structured_output_enabled', True)
     source, good = 'PMI還沒檢測。', 'PMI belum diperiksa.'
@@ -254,7 +228,10 @@ def test_gemini_fast_path_uses_model_supported_thinking(offline_transport, monke
     assert len(calls) == 1
 
 
-def test_openai_explicit_cache_wire_body_and_short_prefix(offline_transport, monkeypatch):
+def test_chat_completions_fallback_keeps_the_explicit_cache(offline_transport, monkeypatch):
+    import translation_brief
+    monkeypatch.setenv('OPENAI_TRANSLATION_RESPONSES_API', '0')
+    monkeypatch.setattr(ai_provider, '_openai_cache_unsupported_until', {})
     from openai import OpenAI, _base_client
     # Use the HTTP implementation owned by the installed SDK (v3 uses httpx2).
     httpx = getattr(_base_client, 'httpx2', None) or _base_client.httpx
@@ -264,10 +241,10 @@ def test_openai_explicit_cache_wire_body_and_short_prefix(offline_transport, mon
         return httpx.Response(200, json={
             'id': 'offline', 'object': 'chat.completion', 'created': 1, 'model': 'gpt-5.6-luna',
             'choices': [{'index': 0, 'finish_reason': 'stop',
-                         'message': {'role': 'assistant', 'content': '<translation>ok</translation>'}}],
+                         'message': {'role': 'assistant', 'content': 'ok'}}],
             'usage': {'prompt_tokens': 10, 'completion_tokens': 1, 'total_tokens': 11},
         })
-    compiled = prompt_optimizer.compile_translation_prompt('<role>x</role>', '你好', 'zh', 'id')[0]
+    compiled = translation_brief.compose('你好', 'zh', 'id')[0]
     messages = [{'role': 'system', 'content': compiled}, {'role': 'user', 'content': '你好'}]
     with OpenAI(api_key='offline-only', max_retries=0,
                 http_client=httpx.Client(transport=httpx.MockTransport(handler))) as client:
@@ -276,8 +253,8 @@ def test_openai_explicit_cache_wire_body_and_short_prefix(offline_transport, mon
     assert result.choices[0].message.content == 'ok'
     assert received[0]['prompt_cache_options'] == {'mode': 'explicit'}
     assert 'extra_body' not in received[0]  # SDK flattened to the documented wire field.
-    assert received[0]['messages'][0]['content'].startswith(compiled)
-    assert 'prompt_cache_breakpoint' not in json.dumps(received[0])
+    assert received[0]['messages'][0]['content'] == [
+        {'type': 'text', 'text': compiled, 'prompt_cache_breakpoint': {'mode': 'explicit'}}]
     assert len(received) == 1
 
 

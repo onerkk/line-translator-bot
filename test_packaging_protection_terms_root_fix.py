@@ -51,7 +51,7 @@ def test_public_translation_repairs_with_one_generation(public_pipeline, monkeyp
     monkeypatch.setattr(ai_provider, '_dispatch_provider', dispatch)
     assert app.translate(SOURCE, 'id', 'zh').rstrip('。') == GOOD.rstrip('。')
     assert len(calls) == 1
-    assert 'factory_packaging_terms' in str(calls[0]['messages'])
+    assert 'kondom / selubung on goods 保護套' in str(calls[0]['messages'])
 
 
 def test_current_fingerprint_does_not_allow_stale_bad_cache(public_pipeline, monkeypatch):

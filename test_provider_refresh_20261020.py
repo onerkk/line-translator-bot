@@ -29,8 +29,9 @@ DIRECT_PROMPT = (
 @pytest.mark.parametrize("old,new", [
     ("claude-haiku-4-5-20251001", "claude-haiku-5-5"),
     ("claude-haiku-4-5", "claude-haiku-5-5"),
-    ("claude-sonnet-5", "claude-sonnet-5-5"),
-    ("claude-sonnet-4-6", "claude-sonnet-5-5"),
+    ("claude-sonnet-5", "claude-sonnet-5-6"),
+    ("claude-sonnet-4-6", "claude-sonnet-5-6"),
+    ("claude-sonnet-5-5", "claude-sonnet-5-6"),
     ("claude-haiku-5-5", "claude-haiku-5-5"),
     ("claude-opus-5-5", "claude-opus-5-5"),
 ])
@@ -41,21 +42,22 @@ def test_retired_claude_ids_migrate_forward(old, new):
 
 @pytest.mark.parametrize("old,new", [
     ("gpt-5.6-luna", "gpt-6-luna"),
-    ("gpt-5.6-terra", "gpt-6.1-sol"),
-    ("gpt-5.6-sol", "gpt-6.1-sol"),
+    ("gpt-5.6-terra", "gpt-6.1-terra"),
+    ("gpt-5.6-sol", "gpt-6.2-sol"),
+    ("gpt-6.1-sol", "gpt-6.2-sol"),
     ("gpt-5.4-nano", "gpt-6-luna"),
-    ("gpt-5-mini", "gpt-6.1-sol"),
+    ("gpt-5-mini", "gpt-6.1-terra"),
     ("gpt-6-luna", "gpt-6-luna"),
 ])
 def test_openai_tiers_migrate_to_gpt_6(old, new):
     assert ai_provider.normalize_translation_model(old) == new
 
 
-def test_cross_provider_tier_mapping_lands_on_claude_5_5():
+def test_cross_provider_tier_mapping_lands_on_current_claude():
     ai_provider._ensure_initialized()
     assert ai_provider._resolve_anthropic_model("gpt-6-luna") == "claude-haiku-5-5"
-    assert ai_provider._resolve_anthropic_model("gpt-6.1-sol") == "claude-sonnet-5-5"
-    assert ai_provider._resolve_anthropic_model("gpt-5.6-terra") == "claude-sonnet-5-5"
+    assert ai_provider._resolve_anthropic_model("gpt-6.2-sol") == "claude-sonnet-5-6"
+    assert ai_provider._resolve_anthropic_model("gpt-6.1-terra") == "claude-sonnet-5-6"
 
 
 def test_saved_legacy_config_is_migrated_on_load(tmp_path, monkeypatch):
@@ -139,13 +141,10 @@ def test_haiku_5_5_cache_threshold_is_512_tokens():
     assert not ai_provider._supports_prefill("claude-sonnet-5-5")
 
 
-def test_stop_sequences_follow_output_language(monkeypatch):
+def test_translation_has_no_stop_sequence_that_could_cut_a_real_note(monkeypatch):
+    # 「註: 週五停機」 is content. A stop sequence "\\n註:" dropped it and everything after it.
     kw = _anthropic_call(monkeypatch, "claude-haiku-5-5", DIRECT_PROMPT, reasoning_effort="none")
-    assert kw["stop_sequences"][0] == "\nCatatan:"
-    assert len(kw["stop_sequences"]) <= 4
-    zh = DIRECT_PROMPT.replace("Direction: zh->id", "Direction: id->zh")
-    kw = _anthropic_call(monkeypatch, "claude-haiku-5-5", zh, reasoning_effort="none")
-    assert kw["stop_sequences"][0] == "\n註:"
+    assert "stop_sequences" not in kw
 
 
 def test_glossary_grounding_ignores_terms_mentioned_only_by_the_system_prompt(monkeypatch):
@@ -168,23 +167,23 @@ def test_older_claude_models_keep_their_existing_contract(monkeypatch):
 
 # ─── app routing ───────────────────────────────────────────────────────────
 
-def test_short_risky_message_stays_on_routine_tier_with_more_effort(monkeypatch):
+def test_short_hard_message_uses_the_factory_model(monkeypatch):
     app = pytest.importorskip("app")
     monkeypatch.setattr(app, "model_threshold", 150)
     monkeypatch.setattr(app, "_translation_needs_upgrade_model", lambda _t: True)
     app._tl.__dict__.pop("force_model", None)
-    assert app.pick_model("請記得先準備好") == ai_provider.DEFAULT_OPENAI_MODEL
-    assert getattr(app._tl, "translation_effort_boost", False) is True
+    assert app.pick_model("請記得先準備好") == ai_provider.DEFAULT_OPENAI_FACTORY_MODEL
     monkeypatch.setattr(app, "_translation_needs_upgrade_model", lambda _t: False)
     assert app.pick_model("今天加班") == ai_provider.DEFAULT_OPENAI_MODEL
-    assert getattr(app._tl, "translation_effort_boost", True) is False
     assert app.pick_model("長公告" * 100) == ai_provider.DEFAULT_OPENAI_UPGRADE_MODEL
 
 
-def test_gpt_6_family_uses_reasoning_none_for_routine_translation():
+def test_every_translation_of_a_model_uses_one_effort():
+    """The provider caches the handbook together with the effort (2026-12-26)."""
     app = pytest.importorskip("app")
-    assert app.optimal_reasoning_for_translation("gpt-6-luna") == "none"
-    assert app.optimal_reasoning_for_translation("gpt-6.1-sol") == "none"
+    assert {app._translation_effort(m) for m in ("gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol")} == {"low"}
+    assert app._translation_effort("gpt-4.1") is None
+    assert app.optimal_reasoning_for_translation("gpt-6-luna") == "none"     # auxiliary calls
 
 
 # ─── tone / decoration ─────────────────────────────────────────────────────
@@ -192,7 +191,6 @@ def test_gpt_6_family_uses_reasoning_none_for_routine_translation():
 def test_trailing_thanks_does_not_make_an_instruction_a_gratitude_message():
     analysis = extras.analyze_message_tone(SOURCE.split("\n", 1)[1], "zh")
     assert analysis.primary == "instruction"
-    assert "gratitude" not in extras.build_tone_prompt_instruction(analysis)
 
 
 @pytest.mark.parametrize("text", ["謝謝你", "謝謝大家，辛苦了", "Terima kasih ya", "做得好，謝謝"])

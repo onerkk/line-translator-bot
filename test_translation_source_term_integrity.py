@@ -15,7 +15,6 @@ import factory_knowledge
 import factory_source_understanding as source_terms
 import factory_translation_guard as guard
 import glossary_policy
-import prompt_optimizer
 import translation_extras
 import translation_quality_gate as quality
 
@@ -117,26 +116,12 @@ def test_actual_provider_request_keeps_matched_terminology(src, tgt, source, tar
     assert len(requests) == 1
     prompt = "\n".join(str(row["content"]) for row in requests[0]["messages"])
     if "OL" in source:
-        assert "ERP 生產資料發料" in prompt
+        assert "OL (按 OL = 工單設為生產中)" in prompt or "OL (work order now in production)" in prompt
         assert "OL=sedang produksi/online" not in prompt
     if "laser" in source:
         assert "雷射測徑儀" in prompt
     if "no pekerja" in source:
         assert "工號" in prompt and "班長" in prompt
-
-
-def test_prompt_budget_cannot_drop_matched_soft_terms():
-    raw = "<role>Translator</role><source_terminology><factory_terminology>[SOFT] 發料 ~= mengubah status data menjadi OL</factory_terminology></source_terminology>"
-    compiled, _ = prompt_optimizer.compile_translation_prompt(raw, "請發料", "zh", "id", max_chars=100)
-    assert "mengubah status data menjadi OL" in compiled
-    assert compiled.count("[SOFT]") == 1
-
-
-def test_unrelated_example_words_do_not_select_a_historical_rule():
-    raw = "<context_disambiguation>10. CRITICAL CONTEXT RULES: k) 放=POLYSEMY. 幫放一下=tolong bantu release. s) APOLOGY: Maf kan saya=抱歉.</context_disambiguation>"
-    for text, src, tgt in ((SCREENSHOTS[1][2], "id", "zh"), (SCREENSHOTS[4][2], "zh", "id")):
-        compiled, _ = prompt_optimizer.compile_translation_prompt(raw, text, src, tgt)
-        assert "<relevant_context_rules>" not in compiled
 
 
 def test_bad_ol_cache_is_evicted_even_with_current_asset_fingerprint(isolated_context, monkeypatch):

@@ -16,7 +16,6 @@ import active_learning as learning
 import ai_provider
 import app
 import factory_translation_guard as factory_guard
-import prompt_optimizer
 import translation_casebook as casebook
 import translation_quality_gate as quality
 import translation_request_guard as request_guard
@@ -117,27 +116,6 @@ def test_disabled_factory_cards_are_not_exact_or_prompt_evidence(monkeypatch):
     assert list(factory_guard.FactoryTranslationGuard._knowledge_exact_cases(document)) == []
     monkeypatch.setattr(app, "_FACTORY_KNOWLEDGE_STORE", SimpleNamespace(document=lambda: document))
     assert app._factory_knowledge_examples_for_casebook() == []
-
-
-def test_prompt_budget_preserves_runtime_contract_and_nested_tail():
-    original = (
-        "<role>x</role><semantic_contract>outer<semantic_contract>inner</semantic_contract>"
-        "KEEP_THE_TAIL</semantic_contract>"
-        "<implicit_quantity_units>147 => ton</implicit_quantity_units>"
-        "<factory_acceptance_boundary>APPROVED_TERMS</factory_acceptance_boundary>"
-        "<source_bound_context>PHOTO_FACT</source_bound_context>"
-        "<factory_vocabulary>工單=work order</factory_vocabulary>"
-    )
-    compiled, _ = prompt_optimizer.compile_translation_prompt(original, "工單", "zh", "id", max_chars=100)
-    assert all(value in compiled for value in ("KEEP_THE_TAIL", "147 => ton", "APPROVED_TERMS", "PHOTO_FACT"))
-
-
-def test_casebook_examples_are_sent_once_not_repeated_as_fewshot(monkeypatch):
-    monkeypatch.setattr(app, "_retrieve_verified_translation_cases", lambda *_a, **_k: pytest.fail("duplicate retrieval"))
-    monkeypatch.setattr(app._tl, "quoted_context_source", "", raising=False)
-    prompt = "<semantic_contract><verified_translation_cases>approved example</verified_translation_cases></semantic_contract>"
-    messages = app._build_messages_with_fewshot(prompt, "Translate: 先處理工單", "zh", "id", source_text="先處理工單")
-    assert [row["role"] for row in messages] == ["system", "user"]
 
 
 def test_factory_background_storage_has_no_unused_embedding_call(monkeypatch):

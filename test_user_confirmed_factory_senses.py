@@ -50,7 +50,7 @@ def test_runtime_receives_confirmed_context_without_an_extra_generation(monkeypa
     app._tl.semantic_contract=app.build_translation_semantic_contract(source,src,tgt)
     assert app.translate_openai(source,src,tgt).rstrip('。')==target.rstrip('。')
     assert len(calls)==1
-    assert needle in calls[0]['messages'][0]['content']
+    assert needle in calls[0]['messages'][-1]['content']
 
 
 def test_knowledge_edit_changes_cache_fingerprint(monkeypatch, tmp_path, store):

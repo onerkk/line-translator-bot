@@ -105,19 +105,21 @@ def test_ack_card_prioritizes_complete_question_and_translation(hub):
     record = hub.get_notice(token, GROUP)
     record["original"] = "7J821007\n研發已確認，三把都可以生產。"
     record["translated"] = "[id] R&D sudah memeriksa. Ketiga bundel sudah boleh diproduksi."
-    record["responses"] = {USER: {"status": "understood", "name": "Adi"}}
-    text = hub._receipt_text(record, "✅ Adi 已了解 / sudah paham")
-    card = hub._notice_card(token, text, record).to_dict()["contents"]
+    member = "U" + "7" * 32
+    record.update(expected={member: "Adi"}, responses={member: {"status": "understood", "name": "Adi"}})
+    view = hub._receipt_view(record)
+    text = hub._receipt_text(record, "✅ Adi 已了解 / sudah paham", view=view)
+    card = hub._notice_card(token, text, record, view).to_dict()["contents"]
     nodes = list(walk(card["body"]))
     source = next(n for n in nodes if n.get("text") == record["original"])
-    assert source["size"] == "xl" and source["weight"] == "bold"
-    texts = [n["text"] for n in nodes if n.get("type") == "text"]
-    assert texts.index(record["original"]) < texts.index("✅ Adi 已了解 / sudah paham")
-    assert any("Ketiga bundel" in s for s in texts)
-    assert "需說明/Perlu penjelasan (0)" not in "\n".join(texts)
-    buttons = list(walk(card["footer"]))
-    assert any(n.get("type") == "button" and n.get("style") == "primary" and
-               "factory_ack" in n["action"]["data"] for n in buttons)
+    assert source["size"] == "18px" and source["weight"] == "bold"
+    texts = [n["text"] for n in nodes if n.get("type") == "text" and "text" in n]
+    assert texts.index(record["original"]) < texts.index("已了解 / Sudah paham · 1") < texts.index("Adi")
+    assert any("Ketiga bundel" in s for s in texts) and not any("[id]" in s for s in texts)
+    buttons = [n for n in walk(card["footer"]) if n.get("type") == "box" and "action" in n]
+    # The answer comes first, is the tallest target and spans the card.
+    assert "factory_ack" in buttons[0]["action"]["data"] and buttons[0]["height"] == "52px"
+    assert "flex" not in buttons[0] and all(int(b["height"][:-2]) >= 44 for b in buttons)
     assert not any(n.get("type") == "postback" and "factory_help" in n.get("data", "") for n in buttons)
 
 

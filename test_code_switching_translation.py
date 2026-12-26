@@ -13,8 +13,6 @@ class CodeSwitchingTranslationTests(unittest.TestCase):
         self.assertTrue(profile["is_mixed"])
         self.assertIn("zh", profile["languages"])
         self.assertIn("id", profile["languages"])
-        note = language_detection.code_switching_instruction(profile)
-        self.assertIn("Translate every natural-language span", note)
 
     def test_equipment_codes_do_not_trigger_code_switching(self):
         profile = language_detection.analyze_code_switching(

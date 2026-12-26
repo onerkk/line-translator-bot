@@ -13,7 +13,6 @@ import pytest
 import app
 import factory_terminology as terms
 import glossary_enforcement as enforcement
-import prompt_optimizer as prompts
 import translation_extras as extras
 import translation_casebook as casebook
 
@@ -161,9 +160,9 @@ def test_contrasting_meanings_reach_one_provider_call_without_posthoc_rewriting(
     assert app.translate_openai(source, "zh", "id") == target
     assert len(calls) == 1 and calls[0]["translation_max_generations"] == 1
     prompt = calls[0]["messages"][0]["content"]
-    assert "polite 再麻煩/再請" in prompt
-    assert "observed defects remains factual" in prompt
-    assert "missing technical identity" in prompt
+    assert "this 再 is politeness, not lagi" in prompt
+    assert "a list of findings never becomes an order" in prompt
+    assert "not photo editing" in prompt and "Never invent a person, machine, cause" in prompt
 
 
 def test_tone_engine_updates_invalidate_old_cached_wording(runtime, monkeypatch):
@@ -206,5 +205,5 @@ def test_new_screenshots_use_shared_composition_with_one_generation(runtime, mon
     assert app.translate_openai(source, 'zh', 'id') == target
     assert len(calls) == 1
     prompt = calls[0]['messages'][0]['content']
-    assert 'domain/method/action' in prompt
-    assert 'end-of-shift' in prompt
+    assert '安衛 K3' in prompt
+    assert '下班 = selesai jam kerja' in prompt

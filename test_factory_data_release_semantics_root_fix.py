@@ -3,7 +3,7 @@ from pathlib import Path
 
 import factory_knowledge
 import factory_message_semantics as semantics
-import prompt_optimizer
+import plant_handbook
 
 
 ROOT = Path(__file__).resolve().parent
@@ -107,15 +107,12 @@ def test_partial_station_release_still_gets_a_mandatory_contract_and_validator()
     assert any("erp_data_release" in issue or "physical_placement" in issue for issue in issues)
 
 
-def test_runtime_prompt_selector_catches_soft_request_and_completion_paraphrases():
-    for source in (
-        "這把麻煩他們放一下",
-        "麻煩他們放這批",
-        "這兩把都放好了",
-        "這張工單幫忙先放",
-    ):
-        rules = prompt_optimizer._matching_historical_rules(source, "zh>id")
-        assert any("[release-vs-put]" in rule for rule in rules), source
+def test_every_request_teaches_the_two_meanings_of_fang():
+    page = plant_handbook.build_handbook("zh", "id", {})
+    sense = page[page.index("放: (1)"):page.index("入: 入")]
+    assert "release the data" in sense and "with a place" in sense and "taruh" in sense
+    assert "S: 這兩把先放，後面的等我通知\nT: Dua bundel ini tolong di-release dulu" in page
+    assert "S: 先放旁邊，等天車有空再吊\nT: Taruh di samping dulu" in page
 
 
 def test_editable_knowledge_matches_data_release_but_not_physical_or_qc_senses():

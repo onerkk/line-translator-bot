@@ -12,6 +12,7 @@ import uuid
 
 from line_ack_reminders import RETRY_WINDOW, SendError, send_messages, tracked_members, tracked_responses
 from line_factory_store import StoreError
+from line_card_design import asset_base
 from line_message_ui import completion_message
 
 BUILD_ID = "2026-09-10.9-all-confirmed-card"
@@ -42,7 +43,7 @@ def prepare(notice, now):
         "recipient_ids": members, "recipient_count": len(members),
         "key": str(uuid.uuid5(uuid.NAMESPACE_URL,
                              "factory-all-confirmed:" + notice["group_id"] + ":" + notice["token"])),
-        "messages": [completion_message(notice, len(members), now)],
+        "messages": [completion_message(notice, len(members), now, assets=asset_base())],
     }
 
 

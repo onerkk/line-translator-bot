@@ -5,54 +5,65 @@
 
 ---
 
-## 運作方式
+## 現在怎麼運作（2026-12-26 起）
 
-- 自動偵測語言（中文 / 印尼文）
-- 翻譯引擎：使用設定中的 AI 翻譯供應商；中印互譯預設禁止未受工廠規則約束的通用 NMT 靜默降級
-- 文字與圖片 OCR 共用同一套工廠術語、情境知識、翻譯記憶與品質閘門
-- `Depan/Tengah/Belakang/Kebulatan` 等完整設備量測表會由本機來源欄位直接翻譯，不依賴第二次 AI 複核
-- 工廠詞庫使用字首樹（Trie）最長詞索引，只注入本句實際命中的詞條
-- 支援工廠單位簡稱與 ERP 股別，例如「一課」=`Seksi 1`、「一股」=`Bagian Cold Drawing 1`、「一股股長」=`kepala bagian Cold Drawing 1`；`Regu` 僅用於班／工作小組
-- 太短的訊息（< 2 字）自動忽略，避免洗版
-- 翻譯結果前面會加國旗 emoji 方便辨識
+1. **本機先整理**（約 0.04 秒，不花錢）：人名、客戶名、電話換成 `[Person1]`、`[Customer1]` 這種代號；找出這一句真的用到的詞、相近的已核准修正、前後對話。
+2. **本機判斷難度**（`translation_routing.py`），決定用哪個模型：
 
-### 2026-08-30 受控持續學習：越用越精準、不讓錯誤自我繁殖
+   | 訊息 | 模型 |
+   |---|---|
+   | 一般句子 | `gpt-6-luna` |
+   | 難句（條件、否定、一字多義、被動、錯字、多個子句） | `gpt-6.1-terra` |
+   | 長公告（預設 150 字以上） | `gpt-6.2-sol` |
 
-- **核准前自動驗證**：一般成員可用 `/wrong 正確譯文` 回報，但資料先進入 `pending`；修正版必須通過目前的語言、不可變資料、角色／動作／移動與工廠語義檢查，才可核准。系統不會把模型自己的輸出或未審回饋當成正確答案。
-- **精確句＋相似句同步學習**：核准修正會立即成為版本化精確 TM，並自動進入不需 embedding 的語意案例庫；完全相同的來源可安全直用，相似句則只把修正當對照證據並啟動來源複核，不整句硬貼。
-- **錯誤形狀風險學習**：品質閘門實際攔截／修復的來源會累積成群組隔離、時間衰減的風險模式。相似訊息再次出現時會自動提高複核等級；錯誤候選本身永遠不會被升格成譯文。
-- **版本與回滾**：同一來源的新核准修正會取代舊 revision，但舊版保留為 `superseded`；駁回或刪除最新版時會先用當前規則重驗，再安全恢復上一版。政策升級後也可由 `/api/admin/al/audit` 重新稽核並隔離失效修正。
-- **範圍隔離**：群組專用修正與風險模式只影響原群組；只有明確的全域修正可跨群組使用。
-- **外部供應商敏感資料遮罩**：電子郵件、台灣／印尼手機、台灣身分證格式、具明確標籤的 NIK／KTP／ARC／護照／員編／銀行帳號，以及設定中的保護名，會先在本機換成可逆 placeholder；供應商回覆後再於本機還原。若主翻譯漏掉 placeholder，候選會被拒收。此功能不增加 API 呼叫。
-- **混合語句處理**：中文夾印尼文／英文等自然語句會在本機標記 code-switching，再用同一次 LLM 呼叫完整翻成目標語言；不切段、不增加 API 次數，機台碼與人名不會被誤判為第二語言。
-- **所有入口共用驗證**：LINE `/wrong`、後台翻譯日誌修正、後台自訂範例與正面表情共識都走同一驗證邊界；舊版自訂範例在每次內容變更後也會重新驗證，不合格資料只保留供管理員查看，不會進提示、精確命中或案例庫。
-- **成本安全預設**：精確 TM 與相似句案例庫都會同步；付費 embedding 的向量加速仍預設關閉。正面表情回饋必須同時達兩票、包含管理員核可並通過本機驗證才可升格，這個管理員門檻不可由環境變數關閉。高成本的全量複核不會被偷偷開啟，只在已學風險或高後果內容上增加一次來源複核。
+3. **只送一次請求**：固定的《工廠翻譯手冊》（`plant_handbook.py`，供應商端快取 12 小時）＋這一句自己的短備註（`translation_brief.py`）。
+4. **回來後**還原人名並檢查。檢查只決定「要不要記住這句」，不會改寫譯文。
+5. **完全沒拿到結果**時才走另一條路線一次（別家供應商，沒有就用隔壁模型）。不會為了品質重翻同一句。
 
-可選環境變數：
+### 翻錯了要改哪裡
+
+| 情況 | 改這裡 |
+|---|---|
+| 一句話翻錯 | 群組打 `/標錯 正確譯文`，管理員核准後立即生效，相近句子也會參考 |
+| 一個詞在全廠都固定翻法 | `glossary_data.json` |
+| 一類句子的道理翻錯（例如「放」什麼時候是放行資料） | `plant_handbook.py` 加一條規則，必要時加一個例句 |
+| 站別、機台 | `factory_station_data.json` |
+
+不要在 `app.py` 加逐句替換或正規表示式改譯文。過去的錯誤多半來自這種規則互相打架：送給模型的十一段提示彼此矛盾，正確的譯文回來後又被改壞。
+
+### 怎麼知道翻得好不好
+
+- `/比較`：同一批句子讓每個模型翻，比錯幾句、幾秒、多少錢。題目一半是歷史難句，一半來自 `translation_exam.json`（192 句沒教過的日常句子）。題目不可以抄進手冊，否則考的是背誦。
+- `/評測`：檢查教過的錯誤會不會在新句子再犯。
+- `/速度`：這個群組最近的翻譯耗時。
+
+### 開關（環境變數，都有預設值，不用設）
+
+| 變數 | 預設 | 作用 |
+|---|---|---|
+| `TRANSLATION_RISK_TO_QUALITY` | `1` | `0`＝難句也用 Luna，最省 |
+| `TRANSLATION_FAST_TIER` | `luna` | OpenAI 快速通道，價格 2 倍；`all` 全部模型、`off` 關閉 |
+| `TRANSLATION_REASONING_EFFORT` | `low` | 每個模型固定一種，換來換去會讓快取失效 |
+| `OPENAI_TRANSLATION_RESPONSES_API` | `1` | `0`＝改回 Chat Completions |
+| `OPENAI_TRANSLATION_EXPLICIT_CACHE` | `1` | `0`＝不用 12 小時快取 |
+| `TRANSLATION_PRIVACY_MODE` | `mask` | `off`＝原始敏感資料直接送出，不建議 |
+
+### LINE 卡片
+
+所有卡片共用 `line_card_design.py`：顏色、字級、標題圖、按鈕、每種語言的代表色。要改外觀改這一個檔案。圖片在 `static/card-*.jpg`，抓不到圖時標題仍是文字，卡片照常可讀。
+
+不用開 LINE 就能看卡片：
 
 ```bash
-# 預設 mask；只有明確接受原始敏感資料送往外部供應商時才設 off
-TRANSLATION_PRIVACY_MODE=mask
-
-# 預設 0：相似句已有本機案例庫；設 1 才額外建立付費向量加速
-ACTIVE_LEARNING_VECTOR_SYNC=0
-
-# 品質事件最多保留筆數；風險模式另以聚合值保存
-ACTIVE_LEARNING_EVENT_RETENTION=10000
-
+python tests/flex_preview.py out.html cards.json --width 360
 ```
 
-注意：文字遮罩無法先讀取圖片內的資料；若開啟遠端 Vision/OCR，原圖仍會送往所選 AI 供應商。需要完全不外送圖片時，應停用遠端圖片翻譯。
+### 修正紀錄怎麼管
 
-### 2026-08-31 作業語意根治：檢查關係，不只檢查單字
-
-- **主詞與事件綁定**：機台代碼、機油與滴漏會組成「哪一台機台漏油」；晚班人員、否定與倒垃圾會組成一個完整責任事件，口語拼法 `malem`／`tida` 也會先正規化。
-- **流程方向不再翻反**：`三把會陸續拋光過去` 會解析成三捆材料逐步送往拋光站；`拋光` 在方向補語前是目的地，不會再誤成「三捆會被拋光」。捆數與製程名稱皆從當次來源抽取，不綁死單一句子。
-- **保留原句語氣**：只有來源明寫「不要／禁止」才可輸出 `jangan`；`喝完亂丟`、`沒短尺亂維護` 這類陳述／抱怨不會再被擅自改成命令。`短尺維護` 固定依工廠詞義處理為 `penanganan material pendek`，不是設備 maintenance。
-- **客戶名的生產省略語**：具備包裝／訂單證據時，`今天剩 A、B、C` 會明確翻成尚餘這些客戶的訂單，同時逐字保留客戶識別名；一般物品清單不會觸發此規則。
-- **多段通知逐項核對**：本月訂單優先、藍底提醒、MES 停止時間、異動資料完成時間、包裝出貨急單與異型站分流會分成獨立關係驗證，少一段、時間對調或站別接錯都不能通過學習與快取。
-- **所有出口共用同一驗收**：來源完整時先由本機語意框架直接產生翻譯；來源含額外未解析內容時禁止局部直翻，改交模型並注入關係提示。模型結果、快取、TM、OCR、回饋核准與持續學習都通過相同驗收，避免錯誤答案反覆回流。
-- **發布即自我檢查**：語意模組 API／build 與 `app.py` 綁定；啟動時執行包含正例、已回報錯譯、變數化句型、反例及「不得漏掉額外子句」的本機自測，版本不一致或規則失效會直接拒絕啟動。
+- 一般成員的 `/標錯` 先進待審，管理員核准才生效；群組專用的修正不會影響別的群組。
+- 同一句的新修正會取代舊版，舊版保留，可以回復。
+- 手冊、詞庫或規則改了，記住的譯文會自動作廢重翻。
+- 遮罩只管文字。開啟遠端圖片翻譯時，原圖仍會送到所選的 AI 供應商。
 
 ---
 
@@ -72,7 +83,7 @@ ACTIVE_LEARNING_EVENT_RETENTION=10000
 
 1. 到 [OpenAI Platform](https://platform.openai.com/api-keys) 申請
 2. 建立一組 API Key
-3. 儲值一點額度（預設使用 gpt-6-luna；長公告自動升級 gpt-6.1-sol；備援 Claude Haiku 5.5／Sonnet 5.5、Gemini）
+3. 儲值一點額度（一般句 gpt-6-luna、難句 gpt-6.1-terra、長公告 gpt-6.2-sol；備援 Claude Haiku 5.5／Sonnet 5.6、Gemini）
 
 ### 3. 一台伺服器（以下任選一個）
 
@@ -201,21 +212,10 @@ Dewi：Terima kasih, bos
 - 純表情符號或貼圖不會翻譯
 
 ### 費用大概多少？
-- LINE Bot：免費
-- OpenAI：`gpt-6-luna` 為預設翻譯模型（$0.10/$0.50 per M）；長公告升級 `gpt-6.1-sol`。Claude 備援 `claude-haiku-5-5`／`claude-sonnet-5-5`；舊模型 ID 會自動遷移
-  - 實際費用依訊息長度、圖片、快取命中與背景品檢次數計算
-- 伺服器：看你選的平台，Railway 免費額度夠小群組用
-
----
-
-## 進階自訂
-
-- `glossary_data.json`：工廠標準詞、中文／印尼文別名、優先序、OCR 提示與反向安全設定。
-- `factory_knowledge.json`：需要上下文判斷的工廠流程、禁用譯法與必要概念。
-- `factory_terminology.py`：共用字首樹索引、組織單位解析與 OCR 安全正規化。
-- `app.py`：語言偵測、翻譯模型、LINE 訊息流程與管理介面。
-
-大量詞庫維護方式與欄位格式請參閱 `ROOT_FIX_2026-07-18_FACTORY_TERMINOLOGY_ENGINE.md`。
+- LINE Bot：回覆免費；主動推播依官方帳號方案計算。
+- OpenAI（2026-12-26 官方價，每百萬 token 輸入／快取輸入／輸出，美元）：`gpt-6-luna` 0.10／0.01／0.50，`gpt-6.1-terra` 1／0.05／5，`gpt-6.2-sol` 2／0.10／10。快速通道 2 倍。12 小時快取寫入一次是輸入價的 2.5 倍。
+- 每天約 30 則時，估計每月新台幣 60～150 元（依難句比例與公告數量而定）。這是用官方單價算的，實際以 OpenAI 帳單為準。
+- 備援：Claude `claude-haiku-5-5`／`claude-sonnet-5-6`，Gemini `gemini-3.5-flash-lite`。舊模型名稱會自動換成現行版本。
 
 ---
 
@@ -223,20 +223,28 @@ Dewi：Terima kasih, bos
 
 ```
 line-translator-bot/
-├── app.py                         # 主程式與標準翻譯管線
-├── translation_privacy.py         # 外部供應商敏感資料遮罩與本機還原
-├── active_learning.py             # 驗證、版本、回滾、品質事件與自適應複核風險
-├── factory_translation_policy.py  # 中印互譯統一工廠路由、複核與失敗封鎖政策
-├── factory_translation_guard.py   # 統一驗收、精確案例、不可變資料與禁用錯譯檢查
-├── factory_terminology.py         # 大量工廠術語 Trie、別名與單位解析
-├── glossary_data.json             # 標準詞庫、標準譯法與禁用譯法
-├── glossary_policy.py             # 詞庫標準化與舊資料遷移規則
-├── glossary_enforcement.py        # 雙向術語合規與反向安全索引
-├── factory_knowledge.json         # 工廠上下文知識、流程與已確認修正案例
-├── factory_translation_regression.json # 30 組正式歷史工廠翻譯回歸案例
-├── validate_factory_translation_assets.py # 無需 Flask/LINE/API 的離線發布驗證器
-├── requirements.txt               # Python 套件
-├── Dockerfile                     # Docker 部署用
-└── README.md                      # 這份說明
+├── app.py                      # LINE 訊息流程、後台、翻譯管線
+├── plant_handbook.py           # 工廠翻譯手冊：角色、讀法、詞義、站別、例句
+├── translation_brief.py        # 單一訊息的備註：用到的詞、相近修正、前後對話、代號
+├── translation_routing.py      # 判斷句子難度，選模型
+├── ai_provider.py              # OpenAI／Claude／Gemini 呼叫、快取、備援
+├── translation_exam.json       # 192 句驗收題（不可抄進手冊）
+├── glossary_data.json          # 全廠固定詞
+├── factory_knowledge.json      # 工廠情境知識卡
+├── translation_reviews/        # 已審核的單句修正
+├── active_learning.py          # 修正的審核、版本、回復
+├── line_card_design.py         # 卡片設計：顏色、字級、標題圖、按鈕
+├── line_chat_cards.py          # 翻譯、圖片詢問、語言、狀態、表單卡片
+├── line_message_ui.py          # 定時提醒、作業確認、完成、停止卡片
+├── line_command_catalog.py     # 指令與說明卡片
+├── work_order_card.py          # 工單卡片
+├── tests/flex_preview.py       # 把卡片畫成網頁來看
+└── PROGRESS.md                 # 進度、測試方式、下一步
 ```
 
+測試一律用離線方式跑，不會連到正式設定，也不會花 API 費用：
+
+```bash
+pip install -r requirements.txt -r requirements-test.txt
+python run_translation_offline_checks.py
+```

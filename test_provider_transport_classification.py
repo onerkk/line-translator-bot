@@ -31,11 +31,14 @@ def test_transport_error_reaches_next_provider(offline_transport, monkeypatch, e
     monkeypatch.setattr(ai_provider, "_dispatch_provider", dispatch)
     @ai_provider.translation_request_budget
     def run():
-        with pytest.raises(type(error)):
-            ai_provider.chat_complete(model="test", messages=[{"role": "user", "content": "幫忙今日點檢"}])
-        assert ai_provider.translation_budget_snapshot()["attempts"] == 1
-    run()
-    assert calls == ["anthropic"]
+        result = ai_provider.chat_complete(model="test", messages=[{"role": "user", "content": "幫忙今日點檢"}])
+        assert ai_provider.translation_budget_snapshot()["attempts"] == 2
+        assert [row["kind"] for row in result._jy_failover_attempts] == ["no_output"]
+        return result
+    # Nothing was received, so the message still gets a real translation instead
+    # of falling through to a public translator without plant terms.
+    assert run()._jy_provider == calls[1]
+    assert calls[0] == "anthropic" and calls[1] != "anthropic" and len(calls) == 2
     assert offline_transport["active_provider"] == "anthropic"
     assert offline_transport["quota_exhausted_providers"] == {}
 

@@ -10,6 +10,8 @@ import unicodedata
 import pytest
 
 import app
+import line_card_design
+from test_work_order_card import Shown
 from test_work_order_image_routing import _background
 
 
@@ -31,13 +33,7 @@ DACAPO_PHOTO_OCR = """冷精棒製造指示書 Petunjuk produksi Cold Finished B
 
 
 def _visible(value):
-    if isinstance(value, dict):
-        return "\n".join([str(value.get("text", ""))] + [
-            _visible(child) for child in value.values() if isinstance(child, (dict, list))
-        ])
-    if isinstance(value, list):
-        return "\n".join(_visible(child) for child in value)
-    return ""
+    return Shown(line_card_design.words(value))
 
 
 def _card(monkeypatch, ocr_text=DACAPO_PHOTO_OCR):
@@ -52,7 +48,7 @@ def _card(monkeypatch, ocr_text=DACAPO_PHOTO_OCR):
 def test_dacapo_photo_displays_verified_storage_packaging_color_and_gl_ring_in_one_card(monkeypatch):
     card, fallback = _card(monkeypatch)
     for expected in (
-        "DACAPO", "EH31", "1O（舊碼 7 / kode lama 7）",
+        "DACAPO", "EH31", "1O", "舊碼 / kode lama 7",
         "PE布+木條+棉繩改EN1492-1吊帶", "頭中尾內舖PC布墊",
         "色碼 46 · 土藍 / biru bernuansa tanah",
         "雙邊 / Kedua sisi", "需要套環 / Wajib pakai cincin pelindung",
@@ -125,7 +121,7 @@ def test_dacapo_table_n_and_soil_blue_still_returns_unsprayed_single_card(monkey
         assert "工單噴漆位置:N" in unicodedata.normalize("NFKC", visible)
         assert "色碼 46 · 土藍 / biru bernuansa tanah" in visible
         assert "需要套環 / Wajib pakai cincin pelindung" in visible
-        assert "1O" in visible and "舊碼 7" in visible
+        assert "1O" in visible and "舊碼" in visible and "kode lama 7" in visible
 
 
 def test_dacapo_uploaded_photo_routes_to_single_work_order_flex(monkeypatch):
@@ -137,5 +133,5 @@ def test_dacapo_uploaded_photo_routes_to_single_work_order_flex(monkeypatch):
     assert sent[0]["message_obj"].type == "flex"
     assert sent[0]["append_messages"] == []
     visible = _visible(sent[0]["message_obj"].to_dict())
-    for expected in ("DACAPO", "EH31", "1O", "舊碼 7", "色碼 46", "需要套環"):
+    for expected in ("DACAPO", "EH31", "1O", "舊碼 / kode lama 7", "色碼 46", "需要套環"):
         assert expected in visible

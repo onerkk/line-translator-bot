@@ -874,20 +874,6 @@ def analyze_message_tone(text: str | None, language: str | None = None) -> ToneA
     )
 
 
-def build_tone_prompt_instruction(analysis: ToneAnalysis | None) -> str:
-    """Render the local analysis as a compact instruction for the existing call."""
-    if not analysis:
-        return ""
-    return (
-        "AUTOMATIC TONE ANALYSIS: "
-        f"dominant_intent={analysis.primary}; confidence={analysis.confidence:.2f}. "
-        f"{analysis.instruction} "
-        "Preserve sentence-level emotional shifts instead of flattening the whole message into one tone. "
-        "Use this signal to choose wording only. Do not output a tone label or explanation. "
-        "Final emoji/image decoration is handled by the server after validation; do not invent extra emoji."
-    )
-
-
 def _append_emoji_to_unit(unit: str, emoji: str, placement: str) -> str:
     if not emoji or not unit.strip():
         return unit

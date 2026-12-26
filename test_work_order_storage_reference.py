@@ -74,7 +74,7 @@ def test_empty_live_customer_row_recovers_storage_for_reported_customer_and_leng
 
     card = app.format_work_order_cards(PHOTO_5)
     rendered = _visible(card["messages"])
-    assert "儲區  /  Gudang EH79" in rendered
+    assert "儲區 / Gudang EH79" in rendered
     assert "儲區待確認" not in rendered
     assert live == {"方鉦": []}
 

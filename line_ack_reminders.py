@@ -325,8 +325,9 @@ class NoticeService:
         return row
 
     def _reminder_card(self, row, departed):
-        text = self.hub._receipt_text(row, "⏰ 作業確認提醒 / Pengingat konfirmasi", departed=departed)
-        return self.hub._notice_card(row["token"], text, row).to_dict()
+        view = self.hub._receipt_view(row, departed)
+        text = self.hub._receipt_text(row, "⏰ 作業確認提醒 / Pengingat konfirmasi", view=view)
+        return self.hub._notice_card(row["token"], text, row, view).to_dict()
 
     def _prepare_batch(self, row, initial, departed, now):
         """Called inside CAS retry: recipients come from the latest responses."""

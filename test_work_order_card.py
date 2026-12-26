@@ -5,6 +5,7 @@ from pathlib import Path
 
 from linebot.v3.messaging import Message
 
+import line_card_design
 from test_work_order_query import PHOTO_5
 import work_order_card
 from work_order_card import _ring_text, build_work_order_cards, build_work_order_fallback
@@ -32,27 +33,27 @@ PHOTO_SUNGE = """冷精棒製造指示書 Petunjuk produksi Cold Finished Bar
 """
 
 
+class Shown(str):
+    """Card text in which "中文 / Indonesia" may sit on one line or on two."""
+
+    def __contains__(self, expected):
+        position = 0
+        for part in expected.split(" / "):
+            found = str(self).find(part.strip(), position)
+            if found < 0:
+                return False
+            position = found + len(part.strip())
+        return True
+
+
 def _body_text(message):
-    texts = []
-
-    def visit(value):
-        if isinstance(value, dict):
-            if value.get("type") == "text":
-                texts.append(value["text"])
-            for child in value.values():
-                visit(child)
-        elif isinstance(value, list):
-            for child in value:
-                visit(child)
-
-    visit(message["contents"])
-    return "\n".join(texts)
+    return Shown(line_card_design.words(message["contents"]))
 
 
 def _all_visible_text(result):
-    return "\n".join([result["fallback_text"]] + [
+    return Shown("\n".join([result["fallback_text"]] + [
         msg["altText"] + "\n" + _body_text(msg) for msg in result["messages"]
-    ])
+    ]))
 
 
 def _assert_only_requested_fields(result, source_order):
@@ -91,7 +92,7 @@ def test_sunge_photo_partial_customer_uses_canonical_storage_and_1d_legacy_g_met
     assert len(result["messages"]) == 1
     summary = _body_text(result["messages"][0])
     assert "SUNGEUN" in summary and "EG33" in summary
-    assert "1D（舊碼 G / kode lama G）" in summary
+    assert "1D" in summary and "舊碼 / kode lama G" in summary
     assert "PC布墊 + 鋼帶 + PE布 + 膠膜兩層 + 2條棉繩" in summary
     assert "Bantalan kain PC + pita baja + kain PE + dua lapis film plastik + dua tali katun" in summary
     assert "原表簡稱與明細不一致" not in summary
@@ -135,7 +136,7 @@ def test_legacy_g_photo_resolves_to_same_1d_packaging_without_unsupported_bags()
     legacy = build_work_order_cards(alias, STORAGE, PACKAGING)
     assert _body_text(current["messages"][0]) == _body_text(legacy["messages"][0])
     assert legacy["fallback_text"] == current["fallback_text"]
-    assert "1D（舊碼 G / kode lama G）" in _all_visible_text(legacy)
+    assert "舊碼 / kode lama G" in _body_text(legacy["messages"][0])
 
 
 def test_1d_summary_requires_source_to_confirm_second_film_layer():

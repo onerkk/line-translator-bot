@@ -28,6 +28,7 @@ REAL_TRANSLATE = app.translate
 A, B, C = 'U' + 'a' * 32, 'U' + 'b' * 32, 'U' + 'c' * 32
 G = 'notice-group'
 PRIOR = '@小麥（研磨股班長） 麻煩優先放行'
+SEEN = '（研磨股班長） 麻煩優先放行'          # names in the context are masked for the provider
 CURRENT = '@十元 放了'
 GOOD = 'Datanya sudah di-release.'
 
@@ -98,11 +99,9 @@ def test_same_snapshot_controls_prompt_contract_provider_and_final_guard(current
         assert validator(response(good), 'offline')[0]
         assert not validator(response(bad), 'offline')[0]
         assert app._final_delivery_guard(current, good, lang, target) == good
-        messages = app._build_messages_with_fewshot('Translate.', current, lang, target, G, include_examples=False)
-        assert PRIOR in '\n'.join(m['content'] for m in messages)
-        assert messages[-1]['content'] == current
-        assert not any(m['role'] == 'assistant' for m in messages)
-        assert all(PRIOR not in m['content'] for m in messages if m['role'] == 'system')
+        context = app.translation_brief.context_block(snapshot)
+        assert PRIOR in context and '[15 min before, another person]' in context
+        assert 'what the message itself says wins' in context
 
 
 @pytest.mark.parametrize('prior', ['@小麥（研磨股班長） 把工具放到架上',
@@ -219,7 +218,7 @@ def test_failed_first_translation_still_informs_a_real_one_call_reply(pipeline, 
     app.handle_message(message(CURRENT, 'answer', B, A, now))
     assert '@十元 ' + GOOD in delivered_text(pipeline)
     assert len(pipeline.calls) == 1, pipeline.paths
-    assert PRIOR in json.dumps(pipeline.prompts, ensure_ascii=False)
+    assert SEEN in json.dumps(pipeline.prompts, ensure_ascii=False)
     assert queue.get(G + ':request')  # missing first translation still queued
     assert not queue.get(G + ':answer')
 
@@ -231,7 +230,7 @@ def test_wrong_first_candidate_is_repaired_locally_with_the_original_context(pip
     assert '@十元 ' + GOOD in delivered_text(pipeline)
     assert 'menaruhnya' not in delivered_text(pipeline)
     assert len(pipeline.calls) == 1
-    assert all(PRIOR in json.dumps(prompt, ensure_ascii=False) for prompt in pipeline.prompts)
+    assert all(SEEN in json.dumps(prompt, ensure_ascii=False) for prompt in pipeline.prompts)
 
 
 def test_outbox_retry_uses_original_snapshot_after_group_topic_changes(pipeline, monkeypatch):
@@ -254,7 +253,7 @@ def test_context_off_does_not_read_or_record_originals(pipeline, monkeypatch):
     monkeypatch.setattr(app, 'get_conv_context_enabled', lambda *_a: False)
     pipeline.candidates = ['__MENTION_0__ Sudah menaruhnya.']
     app.handle_message(message(CURRENT, 'answer', B, A, now))
-    assert PRIOR not in json.dumps(pipeline.prompts, ensure_ascii=False)
+    assert SEEN not in json.dumps(pipeline.prompts, ensure_ascii=False)
     assert 'Sudah menaruhnya' in delivered_text(pipeline)
 
 
@@ -266,7 +265,7 @@ def test_translation_buttons_keep_the_original_action_after_a_new_topic(pipeline
     app._conversation_journal().capture(G, 'later', '把工具放到架上', author=A, recipients=[B])
     result, _, _ = app._execute_translation_variant(context, mode, G, B)
     assert result == '@十元 ' + GOOD
-    assert PRIOR in json.dumps(pipeline.prompts, ensure_ascii=False)
+    assert SEEN in json.dumps(pipeline.prompts, ensure_ascii=False)
     assert '把工具放到架上' not in json.dumps(pipeline.prompts, ensure_ascii=False)
 
 
@@ -342,5 +341,5 @@ def test_reverse_language_reply_keeps_context_through_normalization(pipeline, mo
     pipeline.candidates = ['__MENTION_0__ ' + translated]
     app.handle_message(message('@十元 ' + reply, 'answer', B, A, now))
     assert '@十元 ' + translated in delivered_text(pipeline)
-    assert PRIOR in json.dumps(pipeline.prompts, ensure_ascii=False)
+    assert SEEN in json.dumps(pipeline.prompts, ensure_ascii=False)
     assert len(pipeline.calls) == 1

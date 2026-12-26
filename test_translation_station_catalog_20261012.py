@@ -12,7 +12,6 @@ import pytest
 import factory_station_catalog as stations
 import factory_terminology as terms
 import factory_translation_guard as guard
-import prompt_optimizer as prompts
 import translation_alignment as alignment
 import translation_learning_policy as learning
 import translation_quality_gate as quality
@@ -26,9 +25,8 @@ RELEASE_TARGET = ("Sudah dilakukan poles kasar dengan kecepatan diturunkan. "
                   "Permukaan kurang baik, sudah dilakukan poles kasar dengan kecepatan diturunkan.")
 
 
-def prompt_document(source, src="id", tgt="zh", **kwargs):
-    original = terms.build_translation_prompt(source, terms.approved_glossary(), src, tgt)
-    prompt, stats = prompts.compile_translation_prompt(original, source, src, tgt, **kwargs)
+def prompt_document(source, src="id", tgt="zh"):
+    prompt = terms.build_translation_prompt(source, terms.approved_glossary(), src, tgt)
     content = prompt.split("<factory_station_catalog>", 1)[1].split("</factory_station_catalog>", 1)[0]
     return json.JSONDecoder().raw_decode(content.lstrip())[0], prompt
 
@@ -143,8 +141,8 @@ def test_role_cannot_be_satisfied_by_another_source_unit():
     assert alignment.translation_issues(contract, "\n".join(swapped.values()), segments=swapped)
 
 
-def test_catalog_survives_tight_prompt_budget_and_stays_source_relevant():
-    data, prompt = prompt_document(SOURCE, max_chars=1000)
+def test_catalog_facts_stay_source_relevant():
+    data, prompt = prompt_document(SOURCE)
     assert data["facts"][0]["code"] == "480"
     assert data["facts"][0]["role"] == "actor"
     assert data["facts"][0]["event"] == "reject"
@@ -152,7 +150,6 @@ def test_catalog_survives_tight_prompt_budget_and_stays_source_relevant():
     assert "數量為480" not in prompt and "數量為480" not in Path(stations.__file__).read_text()
     assert "E1-1" not in prompt and "直棒連續退火爐" not in prompt
     assert prompt.count("<factory_station_catalog>") == 1
-    assert prompts.prompt_contains_required_invariants(prompt)
 
 
 @pytest.mark.parametrize("code,row", list(stations.STATION_CODES.items()))
@@ -239,8 +236,7 @@ def test_real_entry_gets_station_fact_in_one_generation_and_repeat_uses_zero(mon
     def create(**kwargs):
         calls.append(kwargs)
         prompt = kwargs["messages"][0]["content"]
-        assert "<factory_station_catalog>" in prompt and '"code":"480"' in prompt
-        assert '"role":"actor"' in prompt and "檢驗站" in prompt
+        assert "480 檢驗站 Stasiun inspeksi" in prompt
         assert "SOURCE_UNITS" not in kwargs["messages"][-1]["content"]
         response = SimpleNamespace(model="offline-fixture", choices=[SimpleNamespace(
             message=SimpleNamespace(content=GOOD), finish_reason="stop")],

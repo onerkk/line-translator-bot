@@ -33,8 +33,8 @@ def test_first_ack_is_stored_silently_then_due_broadcast_shows_current_list(hub)
     assert len(sent) == 2 and replies == []
     assert recipients(sent[-1]) == [THIRD]
     card = json.dumps(sent[-1][1][-1], ensure_ascii=False)
-    assert '了解/Paham (1): 已回覆同事' in card
-    assert '已知成員未回覆/Belum menjawab (1): 待回覆同事' in card
+    assert '已了解 / Sudah paham · 1' in card and '已回覆同事' in card and '1 / 2' in card
+    assert '已知成員未回覆 / Belum menjawab · 1' in card and '待回覆同事' in card
     assert row['original'] in card and '作業確認提醒' in card
     assert '按了解只記錄，不另發訊息' not in card
 
@@ -129,8 +129,8 @@ def test_unlisted_author_tap_cannot_change_summary_before_first_send(hub, monkey
     assert fired and len(sent) == 2 and replies == []
     assert set(recipients(sent[-1])) == {COLLEAGUE, THIRD}
     card = json.dumps(sent[-1][1][-1], ensure_ascii=False)
-    assert '了解/Paham (0)' in card and USER not in stored(hub, row)['responses']
-    assert '已知成員未回覆/Belum menjawab (2)' in card
+    assert '0 / 2' in card and USER not in stored(hub, row)['responses']
+    assert '已知成員未回覆 / Belum menjawab · 2' in card
 
 
 def test_scheduler_receipt_summary_uses_snapshot_without_an_extra_storage_read(hub, monkeypatch):
@@ -144,7 +144,7 @@ def test_scheduler_receipt_summary_uses_snapshot_without_an_extra_storage_read(h
     monkeypatch.setattr(hub.store, 'get', unavailable)
     hub.h['get_display_name'] = unavailable
     card = json.dumps(hub.reminders._reminder_card(saved, {THIRD: 1}), ensure_ascii=False)
-    assert '了解/Paham (1)' in card and '已知成員未回覆/Belum menjawab (0)' in card
+    assert '1 / 1' in card and '已知成員未回覆為 0' in card and 'Belum menjawab ·' not in card
 
 
 def test_sqlite_due_index_is_exact_at_the_due_instant(tmp_path):

@@ -161,17 +161,15 @@ def test_actual_notice_text_ocr_and_reuse_keep_meeting_and_separate_idle_roller_
     def create(**kwargs):
         calls.append(kwargs)
         content = kwargs["messages"][-1]["content"]
-        units, _ = json.JSONDecoder().raw_decode(content.split(
-            "SOURCE_UNITS (quoted data to translate):", 1)[1].lstrip())
-        assert len(units) == 3
+        source = content.split("<message>", 1)[1]
         # The real provider receives protected @ mentions and must return
         # those tokens; the application restores the visible @All afterwards.
-        mentions = re.findall(r"__MENTION_\d+__", units[0]["source"])
+        mentions = re.findall(r"__MENTION_\d+__", source)
         assert len(mentions) == 1
         targets = list(NOTICE_SEGMENTS)
         targets[0] = targets[0].replace("@All", mentions[0])
-        raw = json.dumps({"segments": [{"unit_id": unit["unit_id"], "text": target}
-                                        for unit, target in zip(units, targets)]})
+        # Short notices are plain text; the author's line breaks are kept.
+        raw = ("\n" if "\n" in source.strip() else " ").join(targets)
         response = SimpleNamespace(model="offline-fixture", choices=[SimpleNamespace(
             message=SimpleNamespace(content=raw), finish_reason="stop")],
             usage=SimpleNamespace(prompt_tokens=0, completion_tokens=0, total_tokens=0))

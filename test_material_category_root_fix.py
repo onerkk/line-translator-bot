@@ -54,7 +54,7 @@ def test_public_pipeline_repairs_screenshot_with_one_provider_call(public_pipeli
     monkeypatch.setattr(ai_provider, '_dispatch_provider', dispatch)
     assert app.translate(SOURCE, 'zh', 'id').rstrip('.') == GOOD.rstrip('.')
     assert len(calls) == 1
-    assert 'material_category' in str(calls[0]['messages'])
+    assert '轉用(料) = material alih guna' in str(calls[0]['messages'])
     assert app.cache_get(SOURCE, 'zh', 'id').rstrip('.') == GOOD.rstrip('.')
 
 

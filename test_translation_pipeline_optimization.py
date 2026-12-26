@@ -4,7 +4,6 @@ from pathlib import Path
 
 import glossary_policy
 import nmt_provider
-import prompt_optimizer
 
 ROOT = Path(__file__).resolve().parent
 
@@ -36,71 +35,6 @@ def _representative_full_prompt():
 <format_rules>Keep line breaks and symbols.</format_rules>
 <output_format>Only translation.</output_format>
 """
-
-
-def test_prompt_compiler_keeps_principles_but_removes_irrelevant_bulk():
-    full = _representative_full_prompt()
-    compiled, stats = prompt_optimizer.compile_translation_prompt(
-        full,
-        "I9先停機，等品保確認後再開。",
-        "zh",
-        "id",
-    )
-    assert not stats.fallback_used
-    assert len(compiled) < len(full) * 0.45
-    assert prompt_optimizer.prompt_contains_required_invariants(compiled)
-    assert "equipment-code" in compiled
-    assert "quality-defect" in compiled
-    assert "I9" in compiled
-    assert "無關詞399" not in compiled
-
-
-def test_prompt_compiler_preserves_large_prompt_logic_as_compact_principles():
-    full = _representative_full_prompt()
-    zh_id, _ = prompt_optimizer.compile_translation_prompt(
-        full, "請把I9停機，等品保確認後再開。", "zh", "id"
-    )
-    assert "standard spelling" in zh_id
-    assert "Preserve @mentions exactly" in zh_id
-    assert "Preserve emoji, line breaks, blank lines" in zh_id
-    assert "Taiwanese rhetorical questions" in zh_id
-
-    id_zh, _ = prompt_optimizer.compile_translation_prompt(
-        full, "Pelindung mesin rusak, tidak bisa dipakai.", "id", "zh"
-    )
-    assert "Traditional Chinese used in Taiwan" in id_zh
-    assert "equipment or safety devices use 損壞/故障" in id_zh
-    assert "equipment-material-damage" in id_zh
-
-
-def test_indonesian_vocab_selection_avoids_generic_mesin_fanout():
-    full = """<role>x</role>
-<factory_vocabulary>9. FACTORY VOCABULARY: 護罩=pelindung mesin/safety guard, 機台=mesin, 研磨機=mesin grinding, 調機=penyetelan mesin, 物料=material, 工單=work order</factory_vocabulary>
-<context_disambiguation>10. CRITICAL CONTEXT RULES: a) 護罩是安全裝置。</context_disambiguation>
-<format_rules>Keep lines.</format_rules><output_format>Only translation.</output_format>"""
-    compiled, stats = prompt_optimizer.compile_translation_prompt(
-        full, "Pelindung mesin rusak.", "id", "zh"
-    )
-    assert "護罩=pelindung mesin" in compiled
-    assert "機台=mesin" not in compiled
-    assert "物料=material" not in compiled
-    assert stats.vocab_items <= 2
-
-
-def test_prompt_variants_change_style_without_weakening_invariants():
-    full = _representative_full_prompt()
-    for variant, expected in {
-        "natural": "natural native workplace phrasing",
-        "literal": "close, transparent translation",
-        "formal": "formal, professional announcement wording",
-        "backcheck": "semantic reversibility",
-    }.items():
-        compiled, _ = prompt_optimizer.compile_translation_prompt(
-            full, "品保確認後再開機。", "zh", "id", variant=variant
-        )
-        assert expected in compiled
-        assert "Preserve @mentions" in compiled
-        assert "runtime semantic contract" in compiled
 
 
 def test_nmt_routes_only_explicitly_safe_chat_for_zh_id():
@@ -152,8 +86,7 @@ def _function_source(name):
 
 def test_line_result_buttons_and_postback_modes_are_integrated():
     source = (ROOT / "app.py").read_text(encoding="utf-8")
-    row = _function_source("_flex_v2_button_row")
-    button = _function_source("_translation_variant_button")
+    menu = (ROOT / "line_quick_reply.py").read_text(encoding="utf-8")
     handler = _function_source("handle_postback")
     executor = _function_source("_execute_translation_variant")
     variant_translator = _function_source("_translate_variant_preserving_mentions")
@@ -161,8 +94,7 @@ def test_line_result_buttons_and_postback_modes_are_integrated():
     assert "🔎 直譯/Harfiah" in source
     assert "📢 正式/Formal" in source
     assert "↩ 回譯/Cek balik" in source
-    assert "action=translation_variant" in button
-    assert "_translation_variant_button" not in row
+    assert 'data.update(action="translation_variant", mode=name)' in menu
     assert "quick_reply_menu.build" in _function_source("_build_unified_translation_menu")
     assert 'action == "translation_variant"' in handler
     for mode in ("natural", "literal", "formal", "backcheck"):

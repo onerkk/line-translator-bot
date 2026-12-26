@@ -145,10 +145,12 @@ def translation_request_budget(function):
             except (TypeError, ValueError):
                 return float(default)
         # Start the clock at the first API request, after cache/preparation.
+        # One translation per message (owner's rule, 2026-09-16) still holds:
+        # the second attempt exists only for a request that returned nothing.
         budget = dict(
             deadline=None, attempts=0, generations=0,
             seconds=setting("TRANSLATION_TOTAL_API_SECONDS", 35, 5, 90),
-            max_attempts=1,
+            max_attempts=2,
             max_generations=1,
         )
         token = _TRANSLATION_REQUEST.set(budget)
@@ -240,12 +242,14 @@ def _translation_create_method(client, provider):
 
 
 # Lowest reasoning effort each OpenAI model accepts (official model pages,
-# checked 2026-11-19).  GPT-6 Luna accepts none; GPT-6.1 Sol and GPT-6 Astra
-# reject none/minimal ("defaults to medium"), so every "as fast as possible"
-# request to them must go out as low.  Sending none made every Sol call fail.
-# https://developers.openai.com/api/docs/models/gpt-6.1-sol
+# checked 2026-12-26).  GPT-6 Luna and GPT-6.1 Terra accept none; the Sol and
+# Astra models reject none/minimal ("defaults to medium"), so every "as fast as
+# possible" request to them must go out as low.  Sending none made every Sol
+# call fail.  https://developers.openai.com/api/docs/models/gpt-6.2-sol
 _OPENAI_LOWEST_EFFORT = (
+    ("gpt-6.2-sol", "low"),
     ("gpt-6.1-sol", "low"),
+    ("gpt-6.3-astra", "low"),
     ("gpt-6-astra", "low"),
 )
 _EFFORT_ORDER = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
@@ -274,8 +278,7 @@ def _sdk_create(create, call_kwargs):
         remaining = scope["deadline"] - time.monotonic()
         if remaining <= 0:
             raise TimeoutError("Provider transport deadline exhausted")
-        budget = _TRANSLATION_REQUEST.get()
-        if scope["calls"]:
+        if scope["calls"] > scope.get("rejected", 0):
             raise RuntimeError("Provider already attempted; parameter/transport retries disabled")
         scope["calls"] += 1
         kwargs["timeout"] = min(float(kwargs.get("timeout") or remaining), remaining)
@@ -286,6 +289,11 @@ def _sdk_create(create, call_kwargs):
         return response
     except Exception as exc:
         failure = exc
+        if (scope is not None and not scope.get("rejected")
+                and getattr(exc, "status_code", None) in (400, 404, 405, 422)):
+            # Refused before any generation: nothing was billed, so the same
+            # message may be sent once more without the refused option.
+            scope["rejected"] = scope["calls"]
         raise
     finally:
         # Usage is observed once by the coordinator for billing. This log only
@@ -316,8 +324,11 @@ def _log_sdk_request(kwargs, response, failure, seconds, scope):
         details = field(usage, "prompt_tokens_details")
         output_details = field(usage, "completion_tokens_details")
         policy = kwargs.get("prompt_cache_options") or (kwargs.get("extra_body") or {}).get("prompt_cache_options") or {}
-        messages = kwargs.get("messages") or []
+        messages = kwargs.get("messages") or kwargs.get("input") or []
         first = messages[0].get("content") if messages and isinstance(messages[0], dict) else None
+        details = details or field(usage, "input_tokens_details")
+        output_details = output_details or field(usage, "output_tokens_details")
+        effort = kwargs.get("reasoning_effort") or field(kwargs.get("reasoning") or {}, "effort")
         record = {
             "trace": webhook_runtime.trace_id(),
             "provider": label((scope or {}).get("provider")),
@@ -332,7 +343,8 @@ def _log_sdk_request(kwargs, response, failure, seconds, scope):
             "cached_input_tokens": count(field(details, "cached_tokens", field(usage, "cache_read_input_tokens"))),
             "cache_write_tokens": count(field(details, "cache_write_tokens", field(usage, "cache_creation_input_tokens"))),
             "reasoning_tokens": count(field(output_details, "reasoning_tokens")),
-            "reasoning_effort": label(kwargs.get("reasoning_effort")),
+            "reasoning_effort": label(effort),
+            "api": "responses" if "input" in kwargs else "chat",
             "service_tier": label(field(response, "service_tier") or kwargs.get("service_tier") or "default"),
             "cache_mode": label(field(policy, "mode") or "default"),
             "cache_breakpoint": isinstance(first, list) and any(
@@ -360,34 +372,28 @@ PROVIDER_CONFIG_PATH = _resolve_provider_config_path()
 # 後台只提供仍在服役、適合文字/圖片翻譯的模型。舊設定不直接丟棄，
 # 而是在呼叫前遷移到官方建議替代型號，避免重新部署後因舊 model id 404。
 ACTIVE_OPENAI_TRANSLATION_MODELS = (
-    # 2026-10-20 查核 https://developers.openai.com/api/docs/pricing ：
-    # 現行旗艦為 gpt-6-luna($0.10/$0.50)、gpt-6.1-sol($2/$10)、gpt-6-astra。
-    # 官方未推出 GPT-6 Terra；GPT-5.6 Sol 優惠價僅至 2026-11-21。
-    "gpt-6-luna",     # 即時、高量翻譯：GPT-6 系列最便宜、最快
-    "gpt-6.1-sol",    # 品質層：長公告、複雜工廠語境
-    "gpt-5.6-luna",   # 相容：舊設定仍可讀取
-    "gpt-5.6-terra",  # 相容
-    "gpt-5.6-sol",    # 相容
-    "gpt-5.4-mini",   # 低成本相容選項
-    "gpt-5.4-nano",   # 最低成本輔助任務
+    # 2026-12-26 查核 https://developers.openai.com/api/docs/pricing ：
+    # gpt-6-luna $0.10/$0.50、gpt-6.1-terra $1/$5、gpt-6.2-sol $2/$10。
+    # gpt-6.1-sol 已不在價目表；舊設定一律在讀取時遷移到同層現行型號。
+    "gpt-6-luna",     # 一般句：最便宜、最快
+    "gpt-6.1-terra",  # 困難句：Sol 一半價格
+    "gpt-6.2-sol",    # 長公告
     "gpt-4.1-mini",   # 穩定非推理相容選項
     "gpt-4.1",
 )
 ACTIVE_OPENAI_VISION_MODELS = (
-    "gpt-6.1-sol",
+    "gpt-6.2-sol",
+    "gpt-6.1-terra",
     "gpt-6-luna",
-    "gpt-5.6-terra",
-    "gpt-5.6-luna",
-    "gpt-5.6-sol",
-    "gpt-5.4-mini",
     "gpt-4.1-mini",
-    "gpt-5.4-nano",
     "gpt-4.1",
 )
 DEFAULT_OPENAI_MODEL = "gpt-6-luna"
-DEFAULT_OPENAI_UPGRADE_MODEL = "gpt-6.1-sol"
+# Hard sentences (translation_routing.HARD): half of Sol's price, accepts "none".
+DEFAULT_OPENAI_FACTORY_MODEL = "gpt-6.1-terra"
+DEFAULT_OPENAI_UPGRADE_MODEL = "gpt-6.2-sol"
 DEFAULT_OPENAI_AUX_MODEL = "gpt-6-luna"
-DEFAULT_OPENAI_VISION_MODEL = "gpt-6.1-sol"
+DEFAULT_OPENAI_VISION_MODEL = "gpt-6.2-sol"
 DEFAULT_OPENAI_VISION_FALLBACK_MODEL = "gpt-6-luna"
 # GPT-4o mini TTS family is deprecated. Use the still-active Speech API model
 # tts-1 by default; keep tts-1-hd as an optional quality-first choice.
@@ -400,18 +406,20 @@ ACTIVE_OPENAI_TTS_MODELS = (
 # 官方 deprecations 頁面列出的替代關係，以及本專案過去曾產生的無效名稱。
 # floating alias 的遷移是本專案的主動升級政策；dated snapshot 的替代則依官方公告。
 OPENAI_MODEL_REPLACEMENTS = {
-    # 2026-10-20 model policy: GPT-6 Luna/6.1 Sol replace the 5.6 tiers at
-    # half the price (official pricing page). Old tier names keep working
-    # because they are migrated here before any request or mapping lookup.
+    # 2026-12-26 model policy: one current model per tier. Old names keep
+    # working because they are migrated here before any request or lookup.
+    "gpt-6.1-sol": "gpt-6.2-sol",
+    "gpt-6-sol": "gpt-6.2-sol",
+    "gpt-6-terra": "gpt-6.1-terra",
+    "gpt-6-astra": "gpt-6.3-astra",
     "gpt-5.6-luna": "gpt-6-luna",
-    "gpt-5.6-terra": "gpt-6.1-sol",
-    "gpt-5.6-sol": "gpt-6.1-sol",
-    "gpt-6-sol": "gpt-6.1-sol",
+    "gpt-5.6-terra": "gpt-6.1-terra",
+    "gpt-5.6-sol": "gpt-6.2-sol",
     "gpt-5.4-nano": "gpt-6-luna",   # 5.4-nano $0.20/$1.25 > 6-luna $0.10/$0.50
     "gpt-5.4-mini": "gpt-6-luna",
-    "gpt-5.6": "gpt-6.1-sol",
-    "gpt-5.5": "gpt-6.1-sol",
-    "gpt-5.4": "gpt-6.1-sol",
+    "gpt-5.6": "gpt-6.2-sol",
+    "gpt-5.5": "gpt-6.2-sol",
+    "gpt-5.4": "gpt-6.2-sol",
     # 2026-12-11 shutdown（官方替代）
     "gpt-5-2025-08-07": "gpt-5.5",
     "gpt-5-mini-2025-08-07": "gpt-5.4-mini",
@@ -528,6 +536,18 @@ def normalize_vision_model(model, fallback=None):
         model, fallback or DEFAULT_OPENAI_VISION_MODEL, ACTIVE_OPENAI_VISION_MODELS)
 
 
+# Project defaults that Google no longer lists (price page, 2026-12-26).
+GEMINI_MODEL_REPLACEMENTS = {
+    "gemini-2.5-flash": "gemini-3.5-flash-lite",
+    "gemini-3.5-flash": "gemini-3.5-flash-lite",
+}
+
+
+def normalize_gemini_model(model, fallback="gemini-3.5-flash-lite"):
+    raw = str(model or "").strip()
+    return GEMINI_MODEL_REPLACEMENTS.get(raw.lower(), raw) if raw else fallback
+
+
 def normalize_tts_model(model, fallback=None):
     """遷移已公告停用的 TTS snapshot，並限制為 Speech API 可用型號。"""
     fallback = fallback or DEFAULT_OPENAI_TTS_MODEL
@@ -562,9 +582,9 @@ DEFAULT_CONFIG = {
     "gemini": {
         "api_key": "",
         "default_model": "gemini-3.1-flash-lite",   # 短訊息(最省)
-        # Gemini 2.5 Flash is Google's stable best-price-performance model and
-        # is substantially cheaper than 3.5 Flash for long factory notices.
-        "upgrade_model": "gemini-2.5-flash",
+        # 2026-12-26: 2.5 Flash is no longer on Google's price page; 3.5
+        # Flash-Lite ($0.30/$2.50) is the current model at the same price.
+        "upgrade_model": "gemini-3.5-flash-lite",
     },
     # v3.25: OpenAI 官方 Flex tier — 背景品檢呼叫(QE/APE)半價。
     # 官方定位:「較低費用換較慢回應與偶發資源不足,適合非即時任務」,
@@ -611,35 +631,23 @@ DEFAULT_CONFIG = {
     # OpenAI 模型名 → Gemini 模型(與 anthropic model_mapping 同模式)
     "gemini_model_mapping": {
         "gpt-6-luna": "gemini-3.1-flash-lite",
-        "gpt-6.1-sol": "gemini-2.5-flash",
-        "gpt-5.6-luna": "gemini-3.1-flash-lite",
-        "gpt-5.6-terra": "gemini-2.5-flash",
-        "gpt-5.6-sol": "gemini-2.5-flash",
-        "gpt-5.4-mini": "gemini-3.1-flash-lite",
+        "gpt-6.1-terra": "gemini-3.5-flash-lite",
+        "gpt-6.2-sol": "gemini-3.5-flash-lite",
         "gpt-4.1-mini": "gemini-3.1-flash-lite",
-        "gpt-5.4-nano": "gemini-3.1-flash-lite",
-        "gpt-4.1":      "gemini-2.5-flash",
-        "gpt-5.4":      "gemini-2.5-flash",
-        "gpt-5.5":      "gemini-2.5-flash",
+        "gpt-4.1":      "gemini-3.5-flash-lite",
         # 相容仍在服役但不再列入本專案新選單的舊多模態模型
         "gpt-4o-mini":  "gemini-3.1-flash-lite",
-        "gpt-4o":       "gemini-2.5-flash",
+        "gpt-4o":       "gemini-3.5-flash-lite",
     },
     "model_mapping": {
         "gpt-6-luna":   "claude-haiku-5-5",
-        "gpt-6.1-sol":  "claude-sonnet-5-5",
-        "gpt-5.6-luna": "claude-haiku-5-5",
-        "gpt-5.6-terra": "claude-sonnet-5-5",
-        "gpt-5.6-sol": "claude-sonnet-5-5",
-        "gpt-5.4-mini": "claude-haiku-5-5",
+        "gpt-6.1-terra": "claude-sonnet-5-6",
+        "gpt-6.2-sol":  "claude-sonnet-5-6",
         "gpt-4.1-mini": "claude-haiku-5-5",
-        "gpt-5.4-nano": "claude-haiku-5-5",
-        "gpt-4.1":      "claude-sonnet-5-5",
-        "gpt-5.4":      "claude-sonnet-5-5",
-        "gpt-5.5":      "claude-sonnet-5-5",
+        "gpt-4.1":      "claude-sonnet-5-6",
         # 相容仍在服役但不再列入本專案新選單的舊多模態模型
         "gpt-4o-mini":  "claude-haiku-5-5",
-        "gpt-4o":       "claude-sonnet-5-5",
+        "gpt-4o":       "claude-sonnet-5-6",
     },
     # === v3.0 Claude 專屬能力(全部預設 ON)===
     "claude_features": {
@@ -732,10 +740,9 @@ _uploaded_glossary_hash = None      # 用來判斷 glossary 有沒有改過需�
 def _migrate_config_models(cfg):
     """把磁碟中的舊 mapping key 遷移到現行模型與 CP 路由。
 
-    v3.36 intentionally migrates the former expensive Gemini 3.5 Flash text
-    upgrade route to stable Gemini 2.5 Flash.  This is a one-way migration only
-    for values that still equal the old project default; an administrator who
-    later chooses another model is not overwritten.
+    Values that still equal a former project default (Gemini 3.5 Flash, 2.5
+    Flash) move to the current upgrade model.  An administrator who chose
+    another model is not overwritten.
     """
     for field in ("model_mapping", "gemini_model_mapping"):
         defaults = dict(DEFAULT_CONFIG.get(field, {}))
@@ -754,13 +761,11 @@ def _migrate_config_models(cfg):
             cfg["model_mapping"][_mm_key] = normalize_anthropic_model(_mm_val)
 
     gemini_cfg = cfg.setdefault("gemini", {})
-    if gemini_cfg.get("upgrade_model") in (None, "", "gemini-3.5-flash"):
-        gemini_cfg["upgrade_model"] = "gemini-2.5-flash"
+    gemini_cfg["upgrade_model"] = normalize_gemini_model(gemini_cfg.get("upgrade_model"))
 
     gm = cfg.setdefault("gemini_model_mapping", {})
-    for key in ("gpt-6.1-sol", "gpt-5.6-terra", "gpt-5.6-sol", "gpt-4.1", "gpt-5.4", "gpt-5.5", "gpt-4o"):
-        if gm.get(key) in (None, "", "gemini-3.5-flash"):
-            gm[key] = "gemini-2.5-flash"
+    for key, value in list(gm.items()):
+        gm[key] = normalize_gemini_model(value)
 
     policy = cfg.setdefault("failover_policy", {})
     old_order = list(policy.get("provider_order") or [])
@@ -1303,7 +1308,7 @@ def get_gemini_models():
     _ensure_initialized()
     g = _current_config.get("gemini", {}) if _current_config else {}
     return (g.get("default_model") or "gemini-3.1-flash-lite",
-            g.get("upgrade_model") or "gemini-2.5-flash")
+            g.get("upgrade_model") or "gemini-3.5-flash-lite")
 
 
 def update_model_mapping(mapping):
@@ -1385,6 +1390,7 @@ _MODEL_CACHE_MIN_TOKENS = {
     # Claude 5.5 系列：Haiku 5.5 官方最小可快取 512 tokens（模型頁「须知事项」）。
     # Sonnet/Opus 5.5 保守取 1024。
     "claude-haiku-5-5":         512,
+    "claude-sonnet-5-6":        1024,
     "claude-sonnet-5-5":        1024,
     "claude-opus-5-5":          1024,
     "claude-opus-4-7":          2048,
@@ -1509,10 +1515,12 @@ ANTHROPIC_MODEL_REPLACEMENTS = {
     "claude-3-5-haiku-latest": "claude-haiku-5-5",
     "claude-3-5-haiku-20241022": "claude-haiku-5-5",
     "claude-3-haiku-20240307": "claude-haiku-5-5",
-    "claude-sonnet-5": "claude-sonnet-5-5",
-    "claude-sonnet-4-6": "claude-sonnet-5-5",
-    "claude-sonnet-4-5": "claude-sonnet-5-5",
-    "claude-sonnet-4-5-20250929": "claude-sonnet-5-5",
+    # 2026-12-26: Sonnet 5.6 has the same $2/$10 price as 5.5.
+    "claude-sonnet-5-5": "claude-sonnet-5-6",
+    "claude-sonnet-5": "claude-sonnet-5-6",
+    "claude-sonnet-4-6": "claude-sonnet-5-6",
+    "claude-sonnet-4-5": "claude-sonnet-5-6",
+    "claude-sonnet-4-5-20250929": "claude-sonnet-5-6",
     "claude-opus-5": "claude-opus-5-5",
 }
 
@@ -1534,9 +1542,9 @@ def normalize_anthropic_model(model, fallback="claude-haiku-5-5"):
 
 
 def _model_is_claude_55_family(anthropic_model):
-    """Haiku 5.5 / Sonnet 5.5 / Opus 5.5 / Fable / Mythos：新一代參數契約。"""
+    """Haiku 5.5 / Sonnet 5.5–5.6 / Opus 5.5–5.6 / Fable / Mythos：新一代參數契約。"""
     m = (anthropic_model or "").lower()
-    return any(k in m for k in ("-5-5", "fable", "mythos"))
+    return any(k in m for k in ("-5-5", "-5-6", "fable", "mythos"))
 
 
 def _claude_translation_effort(reasoning_effort):
@@ -2327,7 +2335,7 @@ def _resolve_gemini_model(model):
         return mapping[normalized]
     if any(t in nm for t in ("mini", "nano", "haiku")):
         return gcfg.get("default_model", "gemini-3.1-flash-lite")
-    return gcfg.get("upgrade_model", "gemini-2.5-flash")
+    return gcfg.get("upgrade_model", "gemini-3.5-flash-lite")
 
 
 @_bounded_provider_transport
@@ -2807,11 +2815,41 @@ def _restore_provider_privacy(response, envelope, *, structured=False):
     return response
 
 
+def _response_text(response):
+    try:
+        return str(response.choices[0].message.content or "").strip()
+    except (AttributeError, IndexError, TypeError):
+        return ""
+
+
+def _second_route(provider, model, providers, error):
+    """Where to ask once more when the first request returned nothing.
+
+    Another configured company first; otherwise the neighbouring OpenAI model,
+    which is served separately and usually answers when the first one is
+    overloaded. A bad key or an empty balance cannot be fixed by the same company.
+    """
+    for other in providers[1:]:
+        if other != provider:
+            return other, model
+    if provider != "openai" or error is not None and (
+            getattr(error, "status_code", None) in (401, 403)
+            or _is_quota_exhausted_error(error, provider=provider)):
+        return None
+    current = normalize_openai_request_model(model, fallback=DEFAULT_OPENAI_MODEL)
+    return provider, (DEFAULT_OPENAI_FACTORY_MODEL if current == DEFAULT_OPENAI_MODEL else DEFAULT_OPENAI_MODEL)
+
+
 def chat_complete(model, messages, max_tokens=None, max_completion_tokens=None,
                   temperature=None, timeout=90, prompt_cache_key=None,
                   reasoning_effort=None, verbosity=None, logprobs=False,
                   top_logprobs=None, logit_bias=None, stop=None, **kwargs):
-    """One provider request. Quality findings are diagnostic, never a retry."""
+    """One generation per request. Quality findings are diagnostic, never a retry.
+
+    A translation may use a second route, once, when the first returned nothing
+    at all (timeout, overload, empty or refused output). Before 2026-12 such a
+    message fell straight through to a public translator without plant terms.
+    """
     _ensure_initialized()
     required_capability = str(kwargs.pop("required_capability", "chat") or "chat")
     preference = kwargs.pop("provider_preference", None)
@@ -2846,54 +2884,90 @@ def chat_complete(model, messages, max_tokens=None, max_completion_tokens=None,
             raise RuntimeError(forced_provider + " is not available for this comparison")
         providers = [forced_provider]
         model = forced_model
-    provider = providers[0]
-    seconds = max(0.1, min(float(timeout or 90), total, per_provider))
     budget = _TRANSLATION_REQUEST.get()
-    if budget is not None:
-        if budget["attempts"] >= 1 or budget["generations"] >= 1:
-            raise RuntimeError("Translation request already attempted; automatic retry disabled")
-        if budget["deadline"] is None:
-            budget["deadline"] = time.monotonic() + budget["seconds"]
-        seconds = min(seconds, budget["deadline"] - time.monotonic())
+    started_all = time.monotonic()
+
+    def allowed_seconds():
+        seconds = min(float(timeout or 90), per_provider, total - (time.monotonic() - started_all))
+        if budget is not None:
+            if budget["deadline"] is None:
+                budget["deadline"] = time.monotonic() + budget["seconds"]
+            seconds = min(seconds, budget["deadline"] - time.monotonic())
+        return seconds
+
+    def attempt(provider, route_model, effort):
+        """Send one request; return (response, seconds) or raise."""
+        seconds = allowed_seconds()
         if seconds <= 0:
             raise TimeoutError("Translation request deadline exhausted")
-        budget["attempts"] += 1
-    started = time.monotonic()
+        if budget is not None:
+            budget["attempts"] += 1
+        started = time.monotonic()
+        recorder = _CALL_RECORDER.get()
+        try:
+            response = _dispatch_provider(provider, timeout=max(0.1, seconds), model=route_model, messages=messages,
+                max_tokens=max_tokens, max_completion_tokens=max_completion_tokens,
+                temperature=temperature, prompt_cache_key=prompt_cache_key,
+                reasoning_effort=effort, verbosity=verbosity, logprobs=logprobs,
+                top_logprobs=top_logprobs, logit_bias=logit_bias, stop=stop, **kwargs)
+        except Exception as exc:
+            if recorder is not None:
+                recorder.append({"provider": provider, "model": str(route_model or ""), "cost_usd": 0.0,
+                                 "seconds": time.monotonic() - started, "error": type(exc).__name__})
+            if _is_quota_exhausted_error(exc, provider=provider) and probe is None:
+                _auto_switch_on_exhaust(provider, exc)
+            if _is_provider_failover_error(exc):
+                _record_provider_failure(provider, exc)
+            raise
+        finally:
+            import webhook_runtime
+            webhook_runtime.note_ai_attempt(time.monotonic() - started)
+        elapsed = time.monotonic() - started
+        response._jy_provider = provider
+        if _USAGE_OBSERVER is not None:
+            try:
+                _USAGE_OBSERVER(response)
+            except Exception as exc:
+                logging.getLogger("app").warning("AI usage observer failed: %s", type(exc).__name__)
+        if recorder is not None:
+            delta = getattr(response, "_jy_usage_delta", None) or {}
+            recorder.append({"provider": provider,
+                             "model": str(delta.get("model") or getattr(response, "model", "") or route_model or ""),
+                             "cost_usd": float(delta.get("cost_usd") or 0.0),
+                             "priced": delta.get("cost_usd") is not None, "seconds": elapsed, "error": ""})
+        return response, elapsed
+
+    if budget is not None and (budget["generations"] >= 1 or budget["attempts"] >= budget["max_attempts"]):
+        raise RuntimeError("Translation request already attempted; automatic retry disabled")
+    provider, failures = providers[0], []
+    response, elapsed, error = None, 0.0, None
     try:
-        response = _dispatch_provider(provider, timeout=seconds, model=model, messages=messages,
-            max_tokens=max_tokens, max_completion_tokens=max_completion_tokens,
-            temperature=temperature, prompt_cache_key=prompt_cache_key,
-            reasoning_effort=reasoning_effort, verbosity=verbosity, logprobs=logprobs,
-            top_logprobs=top_logprobs, logit_bias=logit_bias, stop=stop, **kwargs)
+        response, elapsed = attempt(provider, model, reasoning_effort)
     except Exception as exc:
-        _recorder = _CALL_RECORDER.get()
-        if _recorder is not None:
-            _recorder.append({"provider": provider, "model": str(model or ""), "cost_usd": 0.0,
-                              "seconds": time.monotonic() - started, "error": type(exc).__name__})
-        if _is_quota_exhausted_error(exc, provider=provider) and probe is None:
-            _auto_switch_on_exhaust(provider, exc)  # selects a route for future messages only
-        if _is_provider_failover_error(exc):
-            _record_provider_failure(provider, exc)
-        raise
-    finally:
-        import webhook_runtime
-        webhook_runtime.note_ai_attempt(time.monotonic() - started)
-    elapsed = time.monotonic() - started
+        error = exc
+    if error is not None or not _response_text(response):
+        # Only a live translation has a budget; a comparison or probe measures
+        # exactly one route and must not be answered by another.
+        may_retry = (budget is not None and probe is None and not forced_route
+                     and budget["attempts"] < budget["max_attempts"]
+                     and (error is None or _is_provider_failover_error(error)) and allowed_seconds() >= 2.0)
+        route = _second_route(provider, model, providers, error) if may_retry else None
+        failures.append({"provider": provider, "model": str(model or ""), "kind": "no_output",
+                         "reason": type(error).__name__ if error is not None else "empty_response"})
+        if route is not None:
+            logging.getLogger("app").warning("[AIProvider] %s returned nothing (%s); asking %s once",
+                                             provider, failures[-1]["reason"], route)
+            try:
+                response, elapsed = attempt(route[0], route[1], reasoning_effort)
+                provider, model, error = route[0], route[1], None
+            except Exception as exc:
+                failures.append({"provider": route[0], "model": str(route[1] or ""), "kind": "no_output",
+                                 "reason": type(exc).__name__})
+                error = error or exc
+        if error is not None:
+            raise error
     if budget is not None:
         budget["generations"] += 1
-    response._jy_provider = provider
-    if _USAGE_OBSERVER is not None:
-        try:
-            _USAGE_OBSERVER(response)
-        except Exception as exc:
-            logging.getLogger("app").warning("AI usage observer failed: %s", type(exc).__name__)
-    _recorder = _CALL_RECORDER.get()
-    if _recorder is not None:
-        _delta = getattr(response, "_jy_usage_delta", None) or {}
-        _recorder.append({"provider": provider,
-                          "model": str(_delta.get("model") or getattr(response, "model", "") or model or ""),
-                          "cost_usd": float(_delta.get("cost_usd") or 0.0),
-                          "priced": _delta.get("cost_usd") is not None, "seconds": elapsed, "error": ""})
     response = _restore_provider_privacy(response, envelope, structured=bool(kwargs.get("structured_schema")))
     response = _strip_leaked_wrappers(response, messages, structured=bool(kwargs.get("structured_schema")))
     issues = []
@@ -2909,7 +2983,7 @@ def chat_complete(model, messages, max_tokens=None, max_completion_tokens=None,
                 issues.append(str(verdict[1]) if isinstance(verdict, tuple) and len(verdict) > 1 else "quality_warning")
         except Exception as exc:
             issues.append("validation_exception:" + type(exc).__name__)
-    response._jy_failover_attempts = []
+    response._jy_failover_attempts = failures
     response._jy_latency_seconds = elapsed
     response._jy_latency_profile = profile or "default"
     response._jy_quality_degraded = bool(issues)
@@ -2924,7 +2998,7 @@ _openai_cache_unsupported_until = {}
 
 
 def _configure_openai_translation_cache(call_kwargs):
-    """Write only a reusable compiled prefix on GPT-5.6 Chat Completions.
+    """Write only a reusable compiled prefix on Chat Completions (30 minutes).
 
     Dynamic source/context prefixes otherwise incur a 1.25x cache-write charge.
     Explicit mode with no eligible breakpoint performs ordinary uncached input
@@ -2965,6 +3039,152 @@ def _configure_openai_translation_cache(call_kwargs):
     return True
 
 
+# ─── Responses API: the only OpenAI endpoint with a 12-hour prompt cache ───
+# Group messages arrive further apart than 30 minutes, so the 30-minute cache of
+# Chat Completions was rewritten (1.25x) for most messages and read for 14% of
+# them. A 12-hour entry costs 2.5x once and 0.05x-0.10x for every later message.
+# Changing the effort or the output schema changes the cached prefix, so every
+# translation request of a model uses the same effort (see app._translation_effort).
+# https://developers.openai.com/api/docs/guides/prompt-caching (2026-12-26)
+_CACHE_12H_MODELS = ("gpt-6-luna", "gpt-6.1-terra")
+_responses_options_refused = {}
+
+
+def _is_direct_translation(messages):
+    return any(isinstance(m, dict) and isinstance(m.get("content"), str)
+               and "<translation_principles>" in m["content"]
+               for m in (messages or []) if isinstance(m, dict) and m.get("role") in ("system", "developer"))
+
+
+def _env_flag(name, default="1"):
+    return os.environ.get(name, default).strip().lower() not in {"0", "false", "off", "no"}
+
+
+def _fast_tier_model(model):
+    """Luna runs on the fast tier: 2x of a tiny price for a shorter wait."""
+    choice = os.environ.get("TRANSLATION_FAST_TIER", "luna").strip().lower()
+    if choice in {"0", "false", "off", "no", "none"}:
+        return False
+    low = str(model or "").lower()
+    return low.startswith("gpt-6-luna") or (choice == "all" and low.startswith("gpt-6"))
+
+
+def _responses_kwargs(call_kwargs):
+    """The same translation request in the shape of the Responses API."""
+    model = call_kwargs["model"]
+    refused = _responses_options_refused.get(model, set())
+    cache = (_env_flag("OPENAI_TRANSLATION_EXPLICIT_CACHE") and "cache" not in refused
+             and str(model).lower().startswith(_CACHE_12H_MODELS))
+    items = []
+    for index, message in enumerate(call_kwargs.get("messages") or []):
+        role, content = message.get("role", "user"), message.get("content")
+        if not isinstance(content, str):
+            return None                      # images and tool blocks stay on Chat Completions
+        if role == "assistant":
+            items.append({"role": role, "content": [{"type": "output_text", "text": content}]})
+            continue
+        parts = [{"type": "input_text", "text": content}]
+        if index == 0 and role in ("system", "developer"):
+            stable, dynamic = prompt_optimizer.split_cache_prefix(content)
+            if cache and stable and _estimate_tokens_from_text(stable) >= 1024:
+                parts = [{"type": "input_text", "text": stable,
+                          "prompt_cache_breakpoint": {"mode": "explicit", "ttl": "12h"}}]
+                if dynamic.strip():
+                    parts.append({"type": "input_text", "text": dynamic})
+        items.append({"role": role, "content": parts})
+    request = {"model": model, "input": items, "timeout": call_kwargs.get("timeout"),
+               "store": bool(call_kwargs.get("store"))}
+    if call_kwargs.get("max_completion_tokens"):
+        request["max_output_tokens"] = max(16, int(call_kwargs["max_completion_tokens"]))
+    if call_kwargs.get("reasoning_effort"):
+        request["reasoning"] = {"effort": call_kwargs["reasoning_effort"]}
+    text = {}
+    if call_kwargs.get("verbosity"):
+        text["verbosity"] = call_kwargs["verbosity"]
+    schema = (call_kwargs.get("response_format") or {}).get("json_schema")
+    if schema:
+        text["format"] = {"type": "json_schema", **schema}
+    if text:
+        request["text"] = text
+    for name in ("prompt_cache_key", "metadata"):
+        if call_kwargs.get(name):
+            request[name] = call_kwargs[name]
+    if call_kwargs.get("user"):
+        request["safety_identifier"] = call_kwargs["user"]
+    if call_kwargs.get("service_tier"):
+        request["service_tier"] = call_kwargs["service_tier"]
+    elif _fast_tier_model(model) and "tier" not in refused:
+        request["service_tier"] = "fast"
+    # extra_body keeps this working on SDK releases without the typed field.
+    # Explicit mode without a breakpoint means "do not write a cache entry".
+    if str(model).lower().startswith("gpt-6") and "cache" not in refused:
+        request["extra_body"] = {"prompt_cache_options": {"mode": "explicit"}}
+    return request
+
+
+def _unify_responses_result(resp, request):
+    """Give a Responses result the shape the rest of the program reads."""
+    from types import SimpleNamespace as NS
+    text = str(getattr(resp, "output_text", "") or "")
+    refusal = ""
+    if not text:
+        for item in getattr(resp, "output", None) or []:
+            for part in getattr(item, "content", None) or []:
+                if getattr(part, "type", "") == "output_text":
+                    text += str(getattr(part, "text", "") or "")
+                elif getattr(part, "type", "") == "refusal":
+                    refusal = str(getattr(part, "refusal", "") or "refused")
+    finish = "stop"
+    if refusal and not text:
+        finish = "refusal"
+    elif str(getattr(resp, "status", "") or "") == "incomplete":
+        reason = str(getattr(getattr(resp, "incomplete_details", None), "reason", "") or "")
+        finish = "content_filter" if reason == "content_filter" else "length"
+    raw = getattr(resp, "usage", None)
+    used_in, used_out = getattr(raw, "input_tokens_details", None), getattr(raw, "output_tokens_details", None)
+    usage = _UnifiedUsage(int(getattr(raw, "input_tokens", 0) or 0), int(getattr(raw, "output_tokens", 0) or 0),
+                          int(getattr(raw, "total_tokens", 0) or 0))
+    usage.prompt_tokens_details = NS(cached_tokens=int(getattr(used_in, "cached_tokens", 0) or 0),
+                                     cache_write_tokens=int(getattr(used_in, "cache_write_tokens", 0) or 0))
+    usage.completion_tokens_details = NS(reasoning_tokens=int(getattr(used_out, "reasoning_tokens", 0) or 0))
+    result = _UnifiedResponse(text, str(getattr(resp, "model", "") or request["model"]), usage, finish)
+    result._jy_provider = "openai"
+    result._jy_api = "responses"
+    result._jy_cache_ttl = "12h"
+    result.service_tier = str(getattr(resp, "service_tier", "") or request.get("service_tier") or "")
+    return result
+
+
+def _try_responses_api(request_client, call_kwargs):
+    """Return a unified response, or None when Chat Completions must be used."""
+    if not _env_flag("OPENAI_TRANSLATION_RESPONSES_API"):
+        return None
+    model = str(call_kwargs.get("model", ""))
+    if not model.lower().startswith("gpt-6") or not _is_direct_translation(call_kwargs.get("messages")):
+        return None
+    if _openai_cache_unsupported_until.get("responses:" + model, 0) > time.monotonic():
+        return None
+    create = getattr(getattr(request_client, "responses", None), "create", None)
+    request = _responses_kwargs(call_kwargs) if callable(create) else None
+    if request is None:
+        return None
+    try:
+        return _unify_responses_result(_sdk_create(create, request), request)
+    except Exception as exc:
+        if getattr(exc, "status_code", None) not in (400, 404, 405, 422):
+            raise
+        # Remember which option this account refuses; this message continues on
+        # Chat Completions at once (nothing was generated or billed).
+        if _is_feature_parameter_error(exc, "service_tier"):
+            _responses_options_refused.setdefault(model, set()).add("tier")
+        elif _is_feature_parameter_error(exc, "prompt_cache", "ttl", "breakpoint"):
+            _responses_options_refused.setdefault(model, set()).add("cache")
+        else:
+            _openai_cache_unsupported_until["responses:" + model] = time.monotonic() + 3600
+        logging.getLogger("app").warning("[AIProvider] Responses API refused %s: %s", model, str(exc)[:200])
+        return None
+
+
 @_bounded_provider_transport
 def _chat_complete_openai(model, messages, **kwargs):
     client = _get_openai_client()
@@ -2984,7 +3204,8 @@ def _chat_complete_openai(model, messages, **kwargs):
     #   https://developers.openai.com/api/docs/guides/prompt-guidance (<output_contract> 範例)
     _ensure_initialized()
     features = _current_config.get("claude_features", {})
-    use_output_tag = features.get("output_translation_tag", False) and not structured_schema
+    use_output_tag = (features.get("output_translation_tag", False) and not structured_schema
+                      and not _is_direct_translation(messages))
 
     if use_output_tag and messages:
         # 在 system / developer role 訊息末尾注入 <output_format> 指令
@@ -3007,12 +3228,6 @@ def _chat_complete_openai(model, messages, **kwargs):
             "5. Output exactly ONE <translation> tag, not multiple, not nested.\n"
             "</output_format>\n"
         )
-        if any("<translation_principles>" in str(m.get("content", "")) for m in messages):
-            tag_instruction = (
-                '\n<output_format priority="highest">Return one <translation>...</translation> '
-                'element containing only the complete target translation; no text outside it.'
-                '</output_format>'
-            )
         for m in messages:
             if not injected and isinstance(m, dict) and m.get("role") in ("system", "developer"):
                 content = m.get("content", "")
@@ -3078,8 +3293,10 @@ def _chat_complete_openai(model, messages, **kwargs):
                 _flex_used = True
     except Exception:
         pass
-    _cache_original_messages = call_kwargs["messages"]
-    _cache_original_extra = call_kwargs.get("extra_body")
+    if not _flex_used:
+        unified = _try_responses_api(request_client, call_kwargs)
+        if unified is not None:
+            return unified
     _explicit_cache_used = _configure_openai_translation_cache(call_kwargs)
     try:
         resp = _sdk_create(_create_translation, call_kwargs)
@@ -3156,20 +3373,6 @@ def _chat_complete_anthropic(model, messages, max_tokens, temperature=None,
         if any("<source_terminology>" in str(m.get("content", ""))
                or "<required_terminology>" in str(m.get("content", "")) for m in messages):
             features["glossary_grounding"] = False
-    use_cache = features.get("prompt_caching", True)
-    use_thinking = features.get("extended_thinking", False)  # v3.18: 預設 False
-    thinking_budget = int(features.get("thinking_budget", 2000))
-    use_grounding = features.get("glossary_grounding", True)
-    glossary_max = int(features.get("glossary_max_items", 50))
-    use_stop = features.get("stop_sequences", True)
-    use_xml = features.get("xml_system_prompt", True)
-    use_citations = features.get("citations", True)
-    use_cache_1h = features.get("extended_cache_1h", True)
-    use_multi_cache = features.get("multi_block_caching", True)  # D3 Phase 12
-    use_files_api = features.get("files_api_glossary", False)    # D3 Phase 17
-    # === v3.2 D4 新增 ===
-    use_smart_threshold = features.get("smart_cache_threshold", True)  # Phase 15
-
     anthropic_model = _resolve_anthropic_model(model)
     is_haiku = "haiku" in anthropic_model.lower()
     is_opus = "opus" in anthropic_model.lower()
@@ -3189,9 +3392,24 @@ def _chat_complete_anthropic(model, messages, max_tokens, temperature=None,
         features["role_strong"] = False
         features["citations"] = False
         features["output_translation_tag"] = False
-        if any("<source_terminology>" in str(m.get("content", ""))
-               or "<required_terminology>" in str(m.get("content", "")) for m in messages):
-            features["glossary_grounding"] = False
+        # The handbook and the message brief already carry the glossary.
+        features["glossary_grounding"] = False
+        # "\n註:" as a stop sequence cut off every message that really has a note.
+        features["stop_sequences"] = False
+
+    use_cache = features.get("prompt_caching", True)
+    use_thinking = features.get("extended_thinking", False)  # v3.18: 預設 False
+    thinking_budget = int(features.get("thinking_budget", 2000))
+    use_grounding = features.get("glossary_grounding", True)
+    glossary_max = int(features.get("glossary_max_items", 50))
+    use_stop = features.get("stop_sequences", True)
+    use_xml = features.get("xml_system_prompt", True)
+    use_citations = features.get("citations", True)
+    use_cache_1h = features.get("extended_cache_1h", True)
+    use_multi_cache = features.get("multi_block_caching", True)  # D3 Phase 12
+    use_files_api = features.get("files_api_glossary", False)    # D3 Phase 17
+    # === v3.2 D4 新增 ===
+    use_smart_threshold = features.get("smart_cache_threshold", True)  # Phase 15
 
     # ─── Step 1: 訊息格式轉換 ───
     system_text = ""

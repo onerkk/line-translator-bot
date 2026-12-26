@@ -7,7 +7,6 @@ import translation_casebook as casebook
 import translation_memory as tm
 import translation_adaptive_memory as adaptive
 import factory_source_understanding as understanding
-import prompt_optimizer
 
 
 def approved(source, target, src="zh", tgt="id", **extra):
@@ -139,14 +138,6 @@ def test_correction_snapshot_compatibility_fallback_still_filters_group(monkeypa
     rows = casebook.active_corrections_snapshot(SimpleNamespace(list_corrections=legacy_list), group_id="A")
     assert {r["target"] for r in rows} == {"A", "global"}
     casebook.invalidate_active_cache()
-
-
-def test_source_understanding_survives_compiled_prompt_budget(monkeypatch):
-    contract = app.build_translation_semantic_contract("Mesin I9 blm diperbaiki, oli bocor.", "id", "zh")
-    original = app.build_translation_semantic_contract_prompt(contract)
-    compiled, _ = prompt_optimizer.compile_translation_prompt(original, "Mesin I9 blm diperbaiki, oli bocor.", "id", "zh", max_chars=100)
-    assert "recognized_variants" in compiled and "belum" in compiled
-    assert "completion status" in compiled
 
 
 def test_case_source_cannot_close_the_runtime_semantic_block():

@@ -1,7 +1,15 @@
-"""Content-first Flex cards; builders are pure and perform no cloud reads."""
+"""Reminder and confirmation cards; builders are pure and perform no cloud reads.
+
+The words come first, then the one button. Shared parts, colours and artwork
+live in ``line_card_design``.
+"""
 import re
 from datetime import datetime, timedelta, timezone
-from line_command_catalog import txt
+
+import line_card_design as ui
+from line_card_design import short, txt
+
+_TAIWAN = timezone(timedelta(hours=8))
 
 
 def reminder_sections(record):
@@ -12,90 +20,6 @@ def reminder_sections(record):
     return [(lang, label, record["content_" + lang])
             for lang, label in (("zh", "繁體中文"), ("id", "BAHASA INDONESIA"))
             if mode in ("bilingual", lang) and record.get("content_" + lang)]
-
-
-# Only style times in the original prose. Unpunctuated numbers and decimals
-# require an explicit time cue. Keep this in sync with admin_reminders.js.
-_CLOCK = re.compile(
-    r"(?<![a-zA-Z0-9:：])(?:[01]?[0-9]|2[0-3])[:：][0-5][0-9](?![a-zA-Z0-9:：])"
-    r"|(?:(?<=\bpukul )|(?<=\bjam ))(?:[01]?[0-9]|2[0-3])\.[0-5][0-9](?![a-zA-Z0-9])"
-    r"|(?:(?<=早上)|(?<=上午)|(?<=下午)|(?<=晚上))(?:[01][0-9]|2[0-3])[0-5][0-9](?![a-zA-Z0-9])",
-    re.I)
-
-
-def _reminder_header(assets):
-    """Decorative artwork loads independently of the native title and message."""
-    header = {"type": "box", "layout": "vertical", "paddingAll": "0px",
-              "backgroundColor": "#0C0B3D", "contents": []}
-    title = {"type": "box", "layout": "vertical", "justifyContent": "center",
-             "paddingStart": "20px", "contents": [
-                 txt("提醒通知", "23px", "#FFFFFF", weight="bold"),
-                 {"type": "box", "layout": "horizontal", "alignItems": "center",
-                  "margin": "4px", "contents": [
-                      {"type": "box", "layout": "vertical", "width": "15px", "height": "3px",
-                       "cornerRadius": "2px", "backgroundColor": "#FFCB68", "contents": []},
-                      txt("PENGINGAT", "12px", "#D4D7FF", weight="bold", margin="6px")]}]}
-    if assets:
-        header["contents"].append({"type": "image", "url": assets + "reminder-orbit-v1.jpg",
-                                   "size": "full", "aspectRatio": "3:1", "aspectMode": "cover", "animated": False,
-                                   "backgroundColor": "#0C0B3D"})
-        title.update(position="absolute", offsetStart="0px", offsetEnd="0px",
-                     offsetTop="0px", offsetBottom="0px")
-    else:
-        header["background"] = {"type": "linearGradient", "angle": "115deg",
-                                "startColor": "#0C0B3D", "endColor": "#5147CF"}
-        title.update(paddingTop="16px", paddingBottom="16px")
-    header["contents"].append(title)
-    return header
-
-
-def _reminder_paragraph(content, indonesian, accent):
-    paragraph = txt(content, "17px" if indonesian else "18px", "#25304B" if indonesian else "#171F3A",
-                    weight="regular" if indonesian else "bold", margin="8px", lineSpacing="5px")
-    clocks = list(_CLOCK.finditer(content))
-    # Bound the number of spans for long schedules. Keep every character even
-    # when styling a time-dense notice would exceed the Flex JSON budget.
-    if 0 < len(clocks) <= 8:
-        spans, start = [], 0
-        for match in clocks:
-            if start < match.start():
-                spans.append({"type": "span", "text": content[start:match.start()]})
-            spans.append({"type": "span", "text": match.group(), "weight": "bold", "color": accent})
-            start = match.end()
-        if start < len(content):
-            spans.append({"type": "span", "text": content[start:]})
-        del paragraph["text"]
-        paragraph["contents"] = spans
-    return paragraph
-
-
-def _reminder_section(lang, label, content):
-    indonesian = lang == "id"
-    accent, tint = ("#007668", "#E1F7F2") if indonesian else ("#4F42C5", "#EEECFF")
-    chip = {"type": "box", "layout": "horizontal", "alignItems": "center", "flex": 0,
-            "backgroundColor": tint, "cornerRadius": "16px",
-            "paddingAll": "4px", "paddingStart": "9px", "paddingEnd": "9px",
-            "contents": [
-                {"type": "box", "layout": "vertical", "width": "6px", "height": "6px",
-                 "cornerRadius": "3px", "backgroundColor": accent, "contents": []},
-                txt(label, "11px", accent, flex=0, margin="6px", weight="bold")]}
-    return {"type": "box", "layout": "vertical", "contents": [
-        {"type": "box", "layout": "horizontal", "alignItems": "center", "contents": [
-            chip, {"type": "box", "layout": "vertical", "height": "1px", "margin": "10px",
-                   "backgroundColor": "#E2E6F1", "flex": 1, "contents": []}]},
-        _reminder_paragraph(content, indonesian, accent)]}
-
-
-def _reminder_meta(assets, icon, lines):
-    row = {"type": "box", "layout": "horizontal", "alignItems": "flex-start",
-           "spacing": "9px", "contents": []}
-    if assets:
-        row["contents"].append({
-            "type": "box", "layout": "vertical", "width": "16px", "contents": [
-                {"type": "image", "url": assets + "reminder-" + icon + "-v1.png",
-                 "size": "full", "aspectRatio": "1:1", "animated": False}]})
-    row["contents"].append({"type": "box", "layout": "vertical", "flex": 1, "contents": lines})
-    return row
 
 
 def scheduled_reminder_message(record, *, assets=""):
@@ -110,192 +34,196 @@ def scheduled_reminder_message(record, *, assets=""):
     group = short(record.get("group_name") or "群組 / Grup", 64)
     sections = reminder_sections(record)
     footer = [
-        _reminder_meta(assets, "calendar", [
+        ui.meta(assets, "calendar", [
             txt("排程發送 / Jadwal kirim", "11px", "#49468D", weight="bold"),
             txt(scheduled.strftime("%Y.%m.%d  %H:%M") + " · " + weekdays_zh[scheduled.weekday()] +
                 " / " + weekdays_id[scheduled.weekday()], "12px", "#334265", margin="3px"),
-            txt("台灣時間 / Waktu Taiwan · UTC+8", "11px", "#586481", margin="2px")]),
+            txt("台灣時間 / Waktu Taiwan · UTC+8", "11px", ui.MUTED, margin="2px")]),
         {"type": "separator", "color": "#DFE3F1"},
-        _reminder_meta(assets, "group", [
+        ui.meta(assets, "group", [
             txt(group + (" · " + audience if audience else ""), "11px", "#465471")]),
     ]
-    return {
-        "type": "flex",
-        "altText": short("提醒 / Pengingat｜" + " / ".join(" ".join(content.split())
-                         for _, _, content in sections), 350),
-        "contents": {
-            "type": "bubble", "size": "mega", "header": _reminder_header(assets),
-            "body": {"type": "box", "layout": "vertical", "paddingAll": "18px", "spacing": "17px",
-                     "backgroundColor": "#FFFFFF", "contents": [_reminder_section(*s) for s in sections]},
-            "footer": {"type": "box", "layout": "vertical", "paddingAll": "14px",
-                       "paddingStart": "18px", "paddingEnd": "18px", "spacing": "9px",
-                       "backgroundColor": "#F4F6FD", "contents": footer},
-        },
-    }
+    return ui.message(
+        "提醒 / Pengingat｜" + " / ".join(" ".join(content.split()) for _, _, content in sections),
+        ui.bubble(head=ui.header("reminder", "提醒通知", "PENGINGAT", assets),
+                  body=[ui.section(lang, content, label) for lang, label, content in sections], foot=footer))
+
+
+# -- confirmations -----------------------------------------------------------
+def _language_of(text):
+    return "zh" if re.search(r"[\u3400-\u9fff]", str(text or "")) else "id"
+
+
+def notice_sections(record):
+    """The notice in every language it was written or translated into."""
+    original = str(record.get("original") or "")
+    source = record.get("src") or _language_of(original)
+    sections = [(source, original)] if original.strip() else []
+    # Several targets arrive as "[id] ...\n[vi] ..."; keep each under its own name.
+    translated = str(record.get("translated") or "").strip()
+    parts = re.split(r"(?:^|\n)\[([a-z]{2})\]\s+", translated)
+    if parts[0].strip():
+        sections.append((record.get("tgt") or ("id" if source == "zh" else "zh"), parts[0].strip()))
+    sections += [(lang, body.strip()) for lang, body in zip(parts[1::2], parts[2::2]) if body.strip()]
+    return sections
+
+
+def _audience(record):
+    if record.get("recipient_scope") == "mentioned":
+        count = str(len(set(record.get("recipient_ids", [])) - {record.get("sender_id")}))
+        return "追蹤：指定 " + count + " 人 / " + count + " anggota terpilih"
+    return "追蹤：全群 / Seluruh grup" if record.get("recipient_scope") == "all" else ""
+
+
+def notice_footer(token, buttons):
+    """One large answer; managing controls stay quieter underneath."""
+    answer, manage = [], []
+    for label, action in buttons:
+        if action == "factory_help":
+            continue
+        data = ui.postback(label, "action=" + action + "&token=" + token)
+        if action == "factory_ack":
+            answer.append(ui.primary(label, data))
+        else:
+            manage.append(ui.secondary(label, data, ui.ROSE if action == "factory_stop" else ui.INDIGO))
+    contents = answer
+    if manage:
+        contents.append(ui.box(manage, "horizontal", spacing="8px"))
+    return ui.box(contents, spacing="9px", paddingAll="14px", paddingStart="18px", paddingEnd="18px", backgroundColor=ui.MIST)
+
+
+def _names(title, names, accent, tint, limit=24):
+    """People as name tags. A long roster keeps its count and lists the rest."""
+    shown = [short(name, 20) for name in names[:limit]]
+    rows, width, line = [], 0, []
+    for name in shown:
+        size = 28 + sum(13 if ord(ch) > 0x2e80 else 7.6 for ch in name)
+        if line and width + size > 246:
+            rows.append(line)
+            line, width = [], 0
+        line.append(ui.pill(name, accent, tint))
+        width += size
+    if line:
+        rows.append(line)
+    contents = [ui.row([ui.dot(accent, "8px"), txt(title, "12px", accent, weight="bold", margin="7px")])]
+    contents += [ui.box(tags, "horizontal", spacing="6px", margin="7px") for tags in rows]
+    if len(names) > limit:
+        rest = len(names) - limit
+        contents.append(txt("另有 " + str(rest) + " 人 / " + str(rest) + " orang lagi", "11px", ui.MUTED, margin="6px"))
+    return ui.box(contents)
+
+
+def _tally(done, total, caption):
+    share = str(round(100 * done / total) if total else 0) + "%"
+    return ui.panel([
+        ui.row([txt(str(done) + " / " + str(total), "32px", ui.TEAL, weight="bold", flex=1),
+                txt(share, "20px", ui.TEAL, weight="bold", flex=0)]),
+        txt(caption, "11px", ui.MUTED, margin="2px"),
+        ui.box([ui.progress(done, total)], margin="11px")], ui.TEAL_TINT)
+
+
+def receipt_parts(view):
+    """Who has answered and who has not; an incomplete roster is always said."""
+    done, waiting = view["understood"], view["pending"]
+    parts = [_tally(len(done), len(done) + len(waiting), "已了解 / Sudah paham")]
+    if waiting:
+        known = "指定成員" if view.get("selected") else "已知成員"
+        parts.append(_names(known + "未回覆 / Belum menjawab · " + str(len(waiting)), waiting, ui.AMBER, ui.AMBER_TINT))
+    if done:
+        parts.append(_names("已了解 / Sudah paham · " + str(len(done)), done, ui.TEAL, ui.TEAL_TINT))
+    tones = {"info": ui.INDIGO, "warn": ui.AMBER, "ok": ui.TEAL, "stop": ui.ROSE}
+    parts += [ui.box([ui.box([], width="3px", backgroundColor=tones[tone], cornerRadius="2px"), txt(line, "11px", ui.MUTED, flex=1)],
+                     "horizontal", spacing="9px") for tone, line in view.get("notes", ())]
+    return parts
+
+
+def notice_card(token, text, record, footer, view=None, *, assets=""):
+    """The notice itself. A repeated reminder adds who is still missing."""
+    sections = notice_sections(record) or [(_language_of(text), text)]
+    body = []
+    for lang, content in sections:
+        if len(content.encode("utf-16-le")) > 6800:
+            body.append(ui.section(lang, short(content, 3300)))
+            body.append(txt("此處為摘要，完整內容見原通知。\nLihat pesan awal untuk teks lengkap.", "11px", ui.MUTED))
+        else:
+            body.append(ui.section(lang, content))
+    if view:
+        body.append(ui.rule())
+        body += receipt_parts(view)
+    sender = " · ".join(filter(None, (short(str(record.get("sender_name") or ""), 40), "#" + token[:6])))
+    facts = [txt(line, "11px", "#465471") for line in (_audience(record), "發起人 / Pengirim · " + sender) if line]
+    footer = dict(footer, contents=[ui.meta(assets, "group", facts)] + footer["contents"])
+    title, subtitle = ("作業確認提醒", "MOHON JAWABAN") if view else ("作業確認", "KONFIRMASI")
+    card = ui.bubble(head=ui.header("confirm", title, subtitle, assets), body=body)
+    card["footer"] = footer
+    return card
+
+
+def receipt_message(view, record, *, assets=""):
+    """Answer to 查看回覆: the tally, then the names. It never posts the notice
+    itself again; its number is enough for the sender who asked."""
+    token = str(record.get("token") or "")
+    foot = [ui.meta(assets, "group", [
+        txt("發起人 / Pengirim · " + short(view.get("sender") or "—", 40) + " · #" + short(token[:6], 6), "11px", "#465471")])]
+    return ui.message(
+        "回覆狀態 " + str(len(view["understood"])) + "/" + str(len(view["understood"]) + len(view["pending"])) +
+        "｜Status jawaban #" + short(token[:6], 6),
+        ui.bubble(head=ui.header("confirm", "回覆狀態", "STATUS JAWABAN", assets), body=receipt_parts(view), foot=foot, gap="14px"))
 
 
 def stopped_message(record, stopped_at):
     """A small, bilingual tracking receipt; no AI, image or profile request."""
     token = short(str(record.get("token") or "")[:6], 6)
-    stopped = datetime.fromtimestamp(stopped_at, timezone(timedelta(hours=8)))
-    return {
-        "type": "flex",
-        "altText": "已停止作業追蹤｜Pemantauan dihentikan #" + token,
-        "contents": {
-            "type": "bubble", "size": "kilo",
-            "body": {
-                "type": "box", "layout": "vertical", "paddingAll": "18px",
-                "backgroundColor": "#102F42", "contents": [
-                    txt("作業確認 / KONFIRMASI", "10px", "#DBBE85", weight="bold"),
-                    {"type": "box", "layout": "horizontal", "alignItems": "center",
-                     "spacing": "md", "margin": "md", "contents": [
-                         {"type": "box", "layout": "vertical", "width": "32px", "height": "32px",
-                          "cornerRadius": "10px", "backgroundColor": "#294352",
-                          "justifyContent": "center", "alignItems": "center", "contents": [
-                              {"type": "box", "layout": "vertical", "width": "10px", "height": "10px",
-                               "cornerRadius": "2px", "backgroundColor": "#DBBE85", "contents": []}]},
-                         {"type": "box", "layout": "vertical", "flex": 1, "contents": [
-                             txt("已停止作業追蹤", "md", "#FFFFFF", weight="bold"),
-                             txt("Pemantauan dihentikan", "10px", "#C1D2DC", margin="xs")]}]},
-                    {"type": "separator", "color": "#355264", "margin": "lg"},
-                    txt("本次追蹤提前結束，不再提醒。", "xs", "#F0F4F6", margin="md"),
-                    txt("Pemantauan konfirmasi diakhiri lebih awal. Tidak ada pengingat lanjutan.",
-                        "11px", "#C1D2DC", margin="sm"),
-                    txt("確認紀錄保留 · Catatan tetap tersimpan", "10px", "#DBBE85", margin="md"),
-                    txt("#" + token + "  ·  " + stopped.strftime("%m/%d %H:%M") + "  UTC+8",
-                        "10px", "#A6BDCA", margin="sm"),
-                ],
-            },
-        },
-    }
+    stopped = datetime.fromtimestamp(stopped_at, _TAIWAN)
+    mark = ui.box([ui.box([], width="12px", height="12px", cornerRadius="3px", backgroundColor=ui.ROSE)],
+                  width="38px", height="38px", cornerRadius="19px", backgroundColor=ui.ROSE_TINT,
+                  justifyContent="center", alignItems="center")
+    return ui.message("已停止作業追蹤｜Pemantauan dihentikan #" + token, {
+        "type": "bubble", "size": "kilo",
+        "header": ui.box([], height="5px", paddingAll="0px", background={
+            "type": "linearGradient", "angle": "90deg", "startColor": ui.NIGHT, "endColor": ui.NIGHT_END}),
+        "body": ui.box([
+            ui.row([mark, ui.box([
+                txt("已停止作業追蹤", "17px", ui.INK, weight="bold"),
+                txt("Pemantauan dihentikan", "12px", ui.MUTED, margin="1px")], flex=1)], spacing="12px"),
+            ui.rule(margin="14px"),
+            txt("本次追蹤提前結束，不再提醒。", "13px", ui.INK_SOFT, margin="13px"),
+            txt("Pemantauan konfirmasi diakhiri lebih awal. Tidak ada pengingat lanjutan.", "12px", ui.MUTED, margin="3px"),
+            txt("確認紀錄保留 / Catatan tetap tersimpan", "11px", ui.TEAL, weight="bold", margin="11px"),
+            txt("#" + token + " · " + stopped.strftime("%m/%d %H:%M") + " · UTC+8", "11px", ui.MUTED, margin="2px"),
+        ], paddingAll="16px", backgroundColor=ui.PAPER)})
 
 
-def completion_message(record, recipient_count, completed_at):
-    """A compact, image-free completion receipt; input is a committed snapshot.
+def completion_message(record, recipient_count, completed_at, *, assets=""):
+    """A compact completion receipt; input is a committed snapshot.
 
     This confirms receipt of a notice, never execution of the actual work.
     All dynamic text is bounded in UTF-16 units before it reaches LINE.
     """
-    token = str(record.get("token") or "")
-    completed = datetime.fromtimestamp(completed_at, timezone(timedelta(hours=8)))
+    token = short(str(record.get("token") or "")[:6], 6)
+    completed = datetime.fromtimestamp(completed_at, _TAIWAN)
     original = short(" ".join(str(record.get("original") or "").split()), 96)
     translated = short(" ".join(str(record.get("translated") or "").split()), 150)
-    sender = short(record.get("sender_name") or "—", 48)
     count = str(recipient_count)
-    summary = [txt("通知摘要 / Ringkasan", "xs", "#087F78", weight="bold")]
+    summary = [txt("通知摘要 / Ringkasan", "11px", ui.INDIGO, weight="bold")]
     if original:
-        summary.append(txt(original, "sm", "#173448", weight="bold", margin="sm"))
+        summary.append(txt(original, "15px", ui.INK, weight="bold", margin="5px"))
     if translated:
-        summary.append(txt(translated, "xs", "#526577", margin="sm"))
-    summary.append(txt("發起人 / Pengirim · " + sender, "xs", "#657888", margin="md"))
+        summary.append(txt(re.sub(r"(^|\s)\[[a-z]{2}\]\s+", r"\1", translated), "13px", ui.MUTED, margin="4px"))
     scope = "依本通知目標名單核對。\nBerdasarkan daftar penerima pemberitahuan ini."
     if record.get("recipient_scope") != "mentioned" and record.get("roster_basis") == "known_chat_members":
         scope = "依本通知已列入的目標名單核對，未涵蓋尚未辨識的群組成員。\nHanya penerima yang tercantum; anggota yang belum dikenali tidak termasuk."
-    bubble = {
-        "type": "bubble", "size": "mega",
-        "header": {"type": "box", "layout": "vertical", "paddingAll": "18px",
-                   "backgroundColor": "#102F42", "contents": [
-                       txt("作業確認 / KONFIRMASI", "xs", "#90E0D1", weight="bold"),
-                       txt("通知 / Pemberitahuan #" + short(token[:6], 6), "xs", "#D3E1E9", margin="xs")]},
-        "body": {"type": "box", "layout": "vertical", "paddingAll": "20px", "contents": [
-            {"type": "box", "layout": "horizontal", "alignItems": "center", "spacing": "md", "contents": [
-                {"type": "box", "layout": "vertical", "width": "40px", "height": "40px",
-                 "cornerRadius": "20px", "backgroundColor": "#E3F4EC", "justifyContent": "center",
-                 "contents": [txt("✓", "xl", "#087F78", align="center", weight="bold")]},
-                {"type": "box", "layout": "vertical", "flex": 1, "contents": [
-                    txt("全員確認完畢", "xl", "#173448", weight="bold"),
-                    txt("KONFIRMASI LENGKAP", "xxs", "#087F78", weight="bold", margin="xs")]}]},
-            txt("目標人員已全員確認完畢。", "sm", "#173448", margin="lg"),
-            txt("Seluruh penerima dalam daftar telah mengonfirmasi.", "xs", "#526577", margin="xs"),
-            {"type": "box", "layout": "vertical", "paddingAll": "16px", "margin": "lg",
-             "cornerRadius": "12px", "backgroundColor": "#ECF7F4", "contents": [
-                 {"type": "box", "layout": "horizontal", "alignItems": "center", "contents": [
-                     {"type": "box", "layout": "vertical", "flex": 1, "contents": [
-                         txt(count + " / " + count, "xxl", "#087F78", weight="bold"),
-                         txt("已確認 / Terkonfirmasi", "xxs", "#526577", margin="xs")]},
-                     txt("100%", "xl", "#087F78", weight="bold", flex=0)]},
-                 {"type": "box", "layout": "vertical", "height": "4px", "margin": "md",
-                  "cornerRadius": "2px", "backgroundColor": "#087F78", "contents": []}]},
-            {"type": "box", "layout": "vertical", "margin": "lg", "contents": summary},
-            {"type": "separator", "margin": "lg", "color": "#E3EBEE"},
-            txt("確認完成時間 / Waktu konfirmasi", "xxs", "#657888", margin="md"),
-            txt(completed.strftime("%Y/%m/%d  %H:%M") + " · UTC+8", "xs", "#173448", margin="xs"),
-        ]},
-        "footer": {"type": "box", "layout": "vertical", "paddingAll": "16px",
-                   "backgroundColor": "#F1F7F8", "contents": [
-                       txt("感謝配合 / Terima kasih atas kerja samanya", "xs", "#087F78", weight="bold"),
-                       txt(scope, "xxs", "#657888", margin="sm")]},
-        "styles": {"body": {"backgroundColor": "#FFFFFF"}},
-    }
-    return {"type": "flex", "altText": "✅ 目標人員已全員確認完畢（" + count + "/" + count +
-            "）｜Semua penerima telah mengonfirmasi #" + short(token[:6], 6), "contents": bubble}
-
-
-def short(value, units):
-    raw = str(value or "").encode("utf-16-le")
-    return str(value or "") if len(raw) <= units * 2 else raw[:(units - 1) * 2].decode("utf-16-le", errors="ignore") + "…"
-
-
-def notice_footer(token, buttons):
-    primary, secondary = [], []
-    for label, action in buttons:
-        if action == "factory_help":
-            continue
-        button = {"type": "button", "height": "sm", "style": "primary" if action == "factory_ack" else "link",
-                  "color": "#087F78" if action != "factory_stop" else "#9B4854",
-                  "action": {"type": "postback", "label": short(label, 20),
-                             "data": "action=" + action + "&token=" + token}}
-        (primary if action in {"factory_ack", "factory_help"} else secondary).append(button)
-    contents = primary[:]
-    if secondary:
-        contents.append({"type": "box", "layout": "horizontal", "spacing": "sm", "contents": secondary})
-    return {"type": "box", "layout": "vertical", "spacing": "md", "paddingAll": "16px",
-            "backgroundColor": "#F1F7F8", "contents": contents}
-
-
-def notice_card(token, text, record, footer):
-    original = str(record.get("original") or text or "")
-    translated = str(record.get("translated") or "")
-    source_label = "通知內容 / Isi pesan"
-    # Display the entire supported 1500-unit notice, without a one-line clamp.
-    body = [txt(source_label, "xs", "#087F78", weight="bold"),
-            txt(short(original, 1800), "xl", "#173448", weight="bold", margin="sm")]
-    if translated:
-        cells = [txt("譯文 / Terjemahan", "xs", "#087F78", weight="bold")]
-        # Multi-target translations arrive as [id] ... [vi] ...; keep each label.
-        for part in re.split(r"\n(?=\[[a-z]{2}\]\s)", short(translated, 3400)):
-            part = re.sub(r"^\[id\]\s*", "🇮🇩 ", part)
-            part = re.sub(r"^\[zh\]\s*", "🇹🇼 ", part)
-            # A single Flex text node is limited to 2000 characters.
-            raw = part.encode("utf-16-le")
-            while raw:
-                chunk = raw[:3600].decode("utf-16-le", errors="ignore")
-                raw = raw[len(chunk.encode("utf-16-le")):]
-                cells.append(txt(chunk, "lg", "#173448", margin="sm"))
-        body.append({"type": "box", "layout": "vertical", "paddingAll": "14px", "cornerRadius": "12px",
-                     "backgroundColor": "#ECF7F4", "margin": "lg", "contents": cells})
-        if len(translated.encode("utf-16-le")) > 6800:
-            body.append(txt("此處為譯文摘要，完整內容見原通知。\nLihat pesan awal untuk teks lengkap.", "xs", "#657888"))
-    # A receipt update keeps feedback below the actual question, never above it.
-    if "\n通知 / Pesan #" in text:
-        feedback = text.split("\n", 1)[0]
-        body.append(txt(feedback, "sm", "#087F78", weight="bold", margin="lg"))
-        marker = "\n\n✅"
-        if marker in text:
-            summary = "✅" + text.split(marker, 1)[1]
-            body.append(txt(summary, "xs", "#526577", margin="sm"))
-    elif text.startswith(("🛑", "✅")) and text != original:
-        body.append(txt(short(text, 600), "sm", "#526577", margin="lg"))
-    sender = str(record.get("sender_name") or "")
-    header = [txt("作業確認 / KONFIRMASI", "xs", "#90E0D1", weight="bold"),
-              txt("#" + token[:6] + ("  ·  " + short(sender, 80) if sender else ""), "xs", "#D3E1E9", margin="xs")]
-    if record.get("recipient_scope") == "mentioned":
-        count = len(set(record.get("recipient_ids", [])) - {record.get("sender_id")})
-        header.append(txt("追蹤：指定 " + str(count) + " 人 / " + str(count) + " anggota terpilih",
-                          "xs", "#D3E1E9", margin="xs"))
-    elif record.get("recipient_scope") == "all":
-        header.append(txt("追蹤：全群 / Seluruh grup", "xs", "#D3E1E9", margin="xs"))
-    return {"type": "bubble", "size": "mega",
-            "header": {"type": "box", "layout": "vertical", "paddingAll": "16px", "backgroundColor": "#102F42", "contents": header},
-            "body": {"type": "box", "layout": "vertical", "paddingAll": "20px", "backgroundColor": "#FFFFFF", "contents": body},
-            "footer": footer}
+    return ui.message(
+        "目標人員已全員確認完畢（" + count + "/" + count + "）｜Semua penerima telah mengonfirmasi #" + token,
+        ui.bubble(
+            head=ui.header("complete", "全員確認完畢", "SUDAH LENGKAP", assets),
+            body=[_tally(int(recipient_count), int(recipient_count), "已確認 / Terkonfirmasi"), ui.box(summary)],
+            foot=[
+                ui.meta(assets, "calendar", [
+                    txt("確認完成時間 / Waktu konfirmasi", "11px", "#49468D", weight="bold"),
+                    txt(completed.strftime("%Y/%m/%d  %H:%M") + " · UTC+8", "12px", "#334265", margin="3px")]),
+                {"type": "separator", "color": "#DFE3F1"},
+                ui.meta(assets, "group", [
+                    txt("發起人 / Pengirim · " + short(record.get("sender_name") or "—", 48) + " · #" + token, "11px", "#465471"),
+                    txt(scope, "11px", ui.MUTED, margin="3px")]),
+            ]))

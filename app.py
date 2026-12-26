@@ -1,5 +1,8 @@
 import os
 import re
+# The validators use about 2,700 different patterns. Python keeps 512 compiled
+# and recompiled the rest again and again: a quarter of the time per message.
+re._MAXCACHE = max(getattr(re, "_MAXCACHE", 0), 8192)
 import json
 import math
 import statistics
@@ -150,6 +153,8 @@ import contextlib
 import translation_request_cache
 import factory_record_contract
 import line_command_catalog
+import line_card_design
+import line_chat_cards
 import conversation_context
 import media_context_evidence
 import translation_mentions
@@ -245,7 +250,7 @@ _ZIP_UPDATE_LOCK = threading.Lock()
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-VERSION = "v3.50.0-claude-5-5-gpt-6-prompt-cache-root-fix-2026-10-20"
+VERSION = "v3.60.0-plant-handbook-and-card-design-2026-12-26"
 
 # v3.9.57: 啟動時偵測 gunicorn worker 數量,非 1 就警告
 # multi-worker 是群組漏顯示/設定不同步/費用偏低的根因
@@ -280,6 +285,9 @@ try:
 except Exception as _snap_e:
     logging.getLogger("app").warning("[snap] restore_all failed (continuing): %s", _snap_e)
 # v3.9.38 Phase A: Translation Memory(業界 30 年成熟技術,SQLite + fuzzy match)
+import translation_brief
+import translation_routing
+import plant_handbook
 import translation_memory as tm_module
 # v3.9.39 Phase B-F: 業界全面技術升級
 import vector_tm as vec_tm_module             # Phase B: Vector RAG (semantic TM)
@@ -492,10 +500,9 @@ logger.info(
 # first translation with AttributeError.  Fail during deploy instead of charging
 # for a request and discovering the mismatch inside the LINE webhook.
 _EXPECTED_TRANSLATION_EXTRAS_VERSION = "2026-10-29.1-author-emoji-kept"
-_EXPECTED_PROMPT_OPTIMIZER_VERSION = "2026-10-17.2-pragmatic-action-timing"
+_EXPECTED_PROMPT_OPTIMIZER_VERSION = "2026-12-26.1-cache-boundary-only"
 _required_translation_extra_functions = (
     "analyze_message_tone",
-    "build_tone_prompt_instruction",
     "build_expression_plan",
     "enrich_translation_with_tone_emoji",
     "select_expression_visual",
@@ -815,7 +822,6 @@ if (getattr(al_module, "ACTIVE_LEARNING_API_VERSION", None)
     )
 import tm_maintenance as tm_maint_module      # Phase M: TM 資料治理
 # v3.9.41 Phase N/O/Q: 業界進階技術完成
-import in_context_learning as icl_module      # Phase N: Dynamic few-shot from TM
 import language_detection as ld_module        # Phase O: Language auto-detect
 import confidence_scoring as cs_module        # Phase Q: Translation confidence
 GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "")
@@ -900,10 +906,11 @@ _last_image_received_msgs = []  # list of dicts: {msg_id, group_id, ts}
 def _event_log_path():
     for d in ("/tmp", "/var/data", "/data"):
         if os.path.isdir(d) and os.access(d, os.W_OK):
-            return os.path.join(d, "bot_event_log.json")
-    return "bot_event_log.json"
+            return os.path.join(d, "bot_event_log.jsonl")
+    return "bot_event_log.jsonl"
 
 _EVENT_LOG_FILE = None
+_EVENT_LOG_LINES = None
 # === v3.13 速度根治:背景後處理執行緒池 ===
 # 原本 QE 評分、APE 修正、TM/向量入庫、事件日誌整檔重寫全部「串在使用者等待路徑上」,
 # 一句話要等 3~5 個額外網路往返才回 LINE。業界做法(chat MT):譯文一好就回,
@@ -1152,41 +1159,52 @@ def _event_log_write(event_type, data):
 
 
 def _event_log_write_sync(event_type, data):
-    """寫一筆事件到磁碟 log。失敗安靜略過,不影響主流程。
-    v3.10+ 修補:用 file lock,避免多 worker 同時寫時互相覆蓋彼此的 log。"""
-    global _EVENT_LOG_FILE
+    """Append one line. The whole file used to be read, parsed and rewritten per event."""
+    global _EVENT_LOG_FILE, _EVENT_LOG_LINES
     try:
         if _EVENT_LOG_FILE is None:
             _EVENT_LOG_FILE = _event_log_path()
-        lock_path = _EVENT_LOG_FILE + ".lock"
-        with _file_lock(lock_path):
-            # 讀現有 log
-            existing = []
-            try:
-                if os.path.exists(_EVENT_LOG_FILE):
-                    with open(_EVENT_LOG_FILE, "r", encoding="utf-8") as f:
-                        existing = json.load(f)
-                    if not isinstance(existing, list):
-                        existing = []
-            except Exception:
-                existing = []
-            # 追加
-            entry = {
-                "ts": int(time.time()),
-                "type": event_type,
-                "data": data,
-            }
-            existing.append(entry)
-            # 截尾保留最後 _EVENT_LOG_MAX 筆
-            if len(existing) > _EVENT_LOG_MAX:
-                existing = existing[-_EVENT_LOG_MAX:]
-            # 原子寫
+        gap = ""
+        if _EVENT_LOG_LINES is None:
+            _EVENT_LOG_LINES = len(_event_log_read())
+            if os.path.exists(_EVENT_LOG_FILE):
+                with open(_EVENT_LOG_FILE, "rb") as f:
+                    f.seek(max(0, os.path.getsize(_EVENT_LOG_FILE) - 1))
+                    gap = "" if f.read(1) in (b"", b"\n") else "\n"   # The last process died mid-write.
+        line = json.dumps({"ts": int(time.time()), "type": event_type, "data": data},
+                          ensure_ascii=False, separators=(",", ":"), default=str)
+        with open(_EVENT_LOG_FILE, "a", encoding="utf-8") as f:
+            f.write(gap + line + "\n")
+        _EVENT_LOG_LINES += 1
+        if _EVENT_LOG_LINES >= 3 * _EVENT_LOG_MAX:
+            kept = _event_log_read()
             tmp = _EVENT_LOG_FILE + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(existing, f, ensure_ascii=False)
+                f.writelines(json.dumps(row, ensure_ascii=False, separators=(",", ":")) + "\n" for row in kept)
             os.replace(tmp, _EVENT_LOG_FILE)
+            _EVENT_LOG_LINES = len(kept)
     except Exception:
         pass  # 永遠不阻擋主流程
+
+
+def _event_log_read():
+    """The newest _EVENT_LOG_MAX events, oldest first; a torn line is skipped."""
+    path = _EVENT_LOG_FILE or _event_log_path()
+    rows = []
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            for line in f.readlines()[-_EVENT_LOG_MAX:]:
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(row, dict):
+                    rows.append(row)
+    except OSError:
+        return []
+    return rows
+
+
 # v3.9.10: 圖片翻譯詢問模式 — 收到圖片不自動翻,先問使用者要不要翻
 # 結構:group_img_settings=False AND group_img_ask_settings=True → 詢問模式
 #       group_img_settings=False AND group_img_ask_settings=False → 完全不翻
@@ -1402,6 +1420,7 @@ ANTHROPIC_PRICE_PER_M = {
     # 2026-10-20 官方價格頁：Haiku 5.5 $0.10/$0.50（≤100k tokens；>100k 為 $0.50/$2.50），
     # Sonnet 5.5 $2/$10，Opus 5.5 $4/$20。
     "claude-haiku-5-5":  (0.10,  0.50),
+    "claude-sonnet-5-6": (2.00, 10.00),
     "claude-sonnet-5-5": (2.00, 10.00),
     "claude-opus-5-5":   (4.00, 20.00),
     "claude-opus-4-7":   (5.00, 25.00),
@@ -1418,9 +1437,12 @@ ANTHROPIC_CACHE_READ_MULT  = 0.10   # cache hit/read(便宜 90%)
 # OpenAI 官方價格 (USD per 1M tokens) — (input, output)
 # cached input 折扣:GPT-5 系列 cache hit = input × 0.10;GPT-4.x = input × 0.50
 OPENAI_PRICE_PER_M = {
-    # 現行翻譯選單（2026-10-20 https://developers.openai.com/api/docs/pricing）
+    # 現行翻譯選單（2026-12-26 https://developers.openai.com/api/docs/pricing）
     "gpt-6-luna":    (0.10,  0.50),
+    "gpt-6.1-terra": (1.00,  5.00),
+    "gpt-6.2-sol":   (2.00, 10.00),
     "gpt-6.1-sol":   (2.00, 10.00),
+    "gpt-6.3-astra": (8.00, 40.00),
     "gpt-6-astra":   (10.00, 50.00),
     # 舊層級；GPT-5.6 Sol 優惠價至 2026-11-21
     "gpt-5.6-luna":  (0.20,  1.20),
@@ -1439,10 +1461,25 @@ OPENAI_PRICE_PER_M = {
     # Gemini 官方標準價(2026-07)。這些值只用於本機成本儀表板，
     # 實際帳單仍以 Google AI Studio 為準。
     "gemini-3.1-flash-lite": (0.25, 1.50),
+    "gemini-3.5-flash-lite": (0.30, 2.50),
+    "gemini-2.5-flash-lite": (0.10, 0.40),
     "gemini-2.5-flash":      (0.30, 2.50),
     "gemini-3.5-flash":      (2.70, 16.20),
     "gemini-3-flash":        (0.50, 3.00),
 }
+
+
+# Cached input as a share of the input price, and cache-write premiums.
+# GPT-6.1 Terra / GPT-6.2 Sol / GPT-6.3 Astra read at 0.05x, Luna and GPT-5 at
+# 0.10x, GPT-4.x at 0.50x; writes cost 1.25x (30 min) or 2.5x (12 h).
+OPENAI_CACHE_READ_SHARE = (
+    ("gpt-6-luna", 0.10), ("gpt-6", 0.05), ("gpt-5", 0.10),
+)
+
+
+def _openai_cache_read_share(model):
+    md = (model or "").lower()
+    return next((share for prefix, share in OPENAI_CACHE_READ_SHARE if md.startswith(prefix)), 0.50)
 
 
 def _match_price(model_name, table, default_key):
@@ -1459,7 +1496,7 @@ def _match_price(model_name, table, default_key):
 
 def calc_cost_usd(provider, model, *, input_tok=0, output_tok=0,
                   cache_read=0, cache_write=0, cached_input=0, cache_write_1h=0,
-                  service_tier=""):
+                  service_tier="", cache_write_12h=0):
     """依回應用量及標準費率估算 USD；實際費用以供應商帳單為準。
 
     Anthropic:
@@ -1498,17 +1535,18 @@ def calc_cost_usd(provider, model, *, input_tok=0, output_tok=0,
         )
     # OpenAI
     in_rate, out_rate = _match_price(model, OPENAI_PRICE_PER_M, "gpt-6-luna")
-    # GPT-5 系列 cache hit = input×0.10;其餘(gpt-4.x)= input×0.50
-    cache_mult = 0.10 if (model or "").lower().startswith("gpt-5") else 0.50
+    cache_mult = _openai_cache_read_share(model)
     # Cache details are subsets of prompt_tokens, not extra input tokens.
     # https://developers.openai.com/api/docs/pricing
     cached_input = max(0, min(input_tok, cached_input))
     cache_write = max(0, min(input_tok - cached_input, cache_write))
     non_cached = max(0, input_tok - cached_input - cache_write)
+    long_write = max(0, min(cache_write, cache_write_12h))
     cost = (
         non_cached    * in_rate              / 1_000_000
         + cached_input  * in_rate * cache_mult / 1_000_000
-        + cache_write * in_rate * 1.25 / 1_000_000
+        + (cache_write - long_write) * in_rate * 1.25 / 1_000_000
+        + long_write * in_rate * 2.5 / 1_000_000
         + output_tok    * out_rate             / 1_000_000
     )
     if (model or "").lower().startswith(("gpt-6", "gpt-5.6")):
@@ -1636,6 +1674,7 @@ def track_tokens(response, group_id=None):
             cost = calc_cost_usd("openai", model_used,
                                  input_tok=in_tok, output_tok=out_tok,
                                  cached_input=cached_input, cache_write=cache_written,
+                                 cache_write_12h=(cache_written if getattr(response, "_jy_cache_ttl", "") == "12h" else 0),
                                  service_tier=getattr(response, "service_tier", ""))
             with _stats_lock:
                 bot_stats["oai_input"]     = bot_stats.get("oai_input", 0) + in_tok
@@ -1886,7 +1925,7 @@ translation_tone = "factory"      # global default: factory / casual / natural /
 translation_tone_custom = ""      # global custom tone text (overrides preset if non-empty)
 group_tone_settings = {}          # per-group: {gid: {"tone": str, "custom": str}}
 
-# OpenAI 文字翻譯預設：GPT-5.6 Luna 處理日常訊息，GPT-5.6 Terra 處理長公告。
+# OpenAI 文字翻譯預設：Luna 一般句、Terra 困難句、Sol 長公告（見 pick_model）。
 # 所有舊設定在載入與 API 儲存時都會經 ai_provider 白名單遷移。
 model_default = ai_provider.DEFAULT_OPENAI_MODEL
 model_upgrade = ai_provider.DEFAULT_OPENAI_UPGRADE_MODEL
@@ -1899,13 +1938,13 @@ model_threshold = 150             # 短訊息走低延遲模型；長公告才�
 #       共用 model_threshold(沿用同一個字數門檻,不另設)
 # 預設:短=Haiku 4.5 / 長=Sonnet 5,工人日常閒聊省 75% 成本,長工單才升級
 claude_model_default = "claude-haiku-5-5"   # 短訊息用 Haiku 5.5（$0.10/$0.50）
-claude_model_upgrade = "claude-sonnet-5-5"  # 長訊息升級 Sonnet 5.5（$2/$10）
+claude_model_upgrade = "claude-sonnet-5-6"  # 長訊息升級 Sonnet 5.6（$2/$10）
 claude_auto_switch_enabled = True                    # 總開關:OFF 時走「套用模型」單一映射(舊行為)
 
 # v3.21: Gemini 路徑模型(第三 provider — Google 官方定位 flash-lite 為
 # 「聊天訊息翻譯的大量/低價場景」首選,三家最低價位)
 gemini_model_default = "gemini-3.1-flash-lite"       # 短訊息:官方定位為大量翻譯
-gemini_model_upgrade = "gemini-2.5-flash"            # 複雜訊息:穩定最佳價格效能
+gemini_model_upgrade = "gemini-3.5-flash-lite"       # 複雜訊息
 
 # v3.24: 商用販售資訊(Rich Menu 按鈕回覆用;價格可用 /setprice 指令改,持久化)
 service_price_text = (
@@ -2226,9 +2265,6 @@ translation_seed = 0              # 0 = random; non-zero = (mostly) reproducible
 double_check_mode = "off"
 double_check_threshold = 0.55     # Similarity threshold (0~1). Below = warning. Lower = more permissive.
 double_check_keywords = "maaf,maafkan,sori,ampun,salah,gak akan,bukan saya,jangan salah,對不起,抱歉,請原諒,誤會,搞錯,放錯,弄錯,搞混"
-# v3.2-0426d Batch B: Few-shot examples format mode
-# "system_prompt" (legacy) | "messages" (OpenAI standard, better quality)
-fewshot_mode = "messages"
 # v3.2-0426d Batch C: Logprobs + Structured Outputs
 logprobs_enabled = True             # When True, request logprobs to compute confidence
 confidence_threshold = 0.85         # Below this = prepend ⚠️ to translation
@@ -2346,6 +2382,30 @@ LAST_TRANSLATE_DEBUG_FILE = _resolve_last_translate_debug_path()
 logger.info("[LastTranslateDebug] persistence path = %s", LAST_TRANSLATE_DEBUG_FILE)
 
 
+_debug_write_timer = None
+
+
+def _schedule_last_translate_debug():
+    """Write the snapshot once per message, not once per pipeline step (was 7x)."""
+    global _debug_write_timer
+    with _last_translate_debug_lock:
+        if _debug_write_timer is not None:
+            return
+        timer = threading.Timer(1.0, _flush_last_translate_debug)
+        timer.daemon = True
+        _debug_write_timer = timer
+    timer.start()
+
+
+def _flush_last_translate_debug():
+    global _debug_write_timer
+    with _last_translate_debug_lock:
+        timer, _debug_write_timer = _debug_write_timer, None
+    if timer is not None:
+        timer.cancel()
+    return _persist_last_translate_debug()
+
+
 def _persist_last_translate_debug():
     """Atomically persist the latest debug snapshot; safe across worker reads."""
     try:
@@ -2391,7 +2451,7 @@ def _replace_last_translate_debug(snapshot):
         last_translate_debug = dict(snapshot or {})
         last_translate_debug.setdefault("worker_pid", os.getpid())
         last_translate_debug.setdefault("version", VERSION if 'VERSION' in globals() else "")
-    _persist_last_translate_debug()
+    _schedule_last_translate_debug()
     return last_translate_debug
 
 
@@ -2404,16 +2464,16 @@ def _update_last_translate_debug(**updates):
         last_translate_debug["worker_pid"] = os.getpid()
         if 'VERSION' in globals():
             last_translate_debug["version"] = VERSION
-    _persist_last_translate_debug()
+    _schedule_last_translate_debug()
     return last_translate_debug
 
 
 def _get_last_translate_debug():
-    """Always prefer the persisted snapshot so another worker's call is visible."""
+    """Newest snapshot; a newer one on disk comes from another worker."""
     disk = _load_last_translate_debug_from_disk()
     with _last_translate_debug_lock:
         memory = dict(last_translate_debug or {})
-    if disk and int(disk.get("ts", 0) or 0) >= int(memory.get("ts", 0) or 0):
+    if disk and int(disk.get("ts", 0) or 0) > int(memory.get("ts", 0) or 0):
         return disk
     return memory
 
@@ -2525,7 +2585,10 @@ forbidden_words_zh = "註：,(註,(備註,以下是,翻譯如下,Translation:"  
 forbidden_words_id = "Catatan:,(Catatan,Terjemahan:,Penjelasan:"  # id forbidden phrases
 reasoning_effort = "low"             # v3.9.8: was 'medium'. For translation tasks, lower=more faithful. Auto-overridden by optimal_reasoning_for_translation().
 send_user_id_to_openai = True        # For abuse tracking compliance
-send_metadata_to_openai = True       # Tag each request with group_id for filtering
+# Filtering requests by group in OpenAI's dashboard makes OpenAI keep the text of
+# every chat message. Off unless the owner turns it on himself.
+send_metadata_to_openai = False
+OPENAI_STORAGE_MARKER = "openai_storage_opt_in_20261226"
 
 import threading as _threading
 _tl = _threading.local()          # thread-local for passing tone / audit metadata into translate_openai
@@ -2666,15 +2729,17 @@ _RISK_ROUTE_DECISIONS = _collections.deque(maxlen=5000)
 
 
 def _risk_route_to_quality():
-    """Hybrid routing switch: hard sentences go to the quality tier.
+    """Hard sentences go to the factory model (GPT-6.1 Terra) instead of Luna.
 
-    Off by default (decided by the owner after /比較).  TRANSLATION_RISK_TO_QUALITY=1
-    turns it on for live traffic; /比較 turns it on only for its own context.
+    In November this was off: the only stronger model then was Sol, 20x Luna's
+    price for 3 fewer errors in 56 sentences. Terra costs half of Sol, and with
+    the 12-hour handbook cache a hard sentence reads 95% of its prompt at 0.05x.
+    TRANSLATION_RISK_TO_QUALITY=0 returns every short message to Luna.
     """
     override = _RISK_ROUTE_OVERRIDE.get()
     if override is not None:
         return bool(override)
-    return os.environ.get("TRANSLATION_RISK_TO_QUALITY", "0").strip().lower() in {"1", "true", "on", "yes"}
+    return os.environ.get("TRANSLATION_RISK_TO_QUALITY", "1").strip().lower() in {"1", "true", "on", "yes"}
 
 
 def _known_trap_cards(text):
@@ -2737,6 +2802,29 @@ def _translation_cp_tier_models():
     return routine, quality
 
 
+def _translation_factory_model():
+    """The model for hard sentences; an explicit environment override wins."""
+    return ai_provider.normalize_translation_model(
+        os.environ.get("TRANSLATION_CP_FACTORY_MODEL", ai_provider.DEFAULT_OPENAI_FACTORY_MODEL),
+        ai_provider.DEFAULT_OPENAI_FACTORY_MODEL,
+    )
+
+
+def _translation_effort(model):
+    """One reasoning effort per model for every translation.
+
+    The provider caches the handbook together with the effort, so switching the
+    effort from message to message would write a new cache entry each time.
+    "low" is adaptive: a greeting uses almost no reasoning tokens, a sentence
+    with a condition or an omitted actor gets the thinking it needs.
+    """
+    if not model_supports(model, "reasoning_effort"):
+        return None
+    if optimal_reasoning_for_translation(model) != "none":
+        return optimal_reasoning_for_translation(model)
+    return os.environ.get("TRANSLATION_REASONING_EFFORT", "low").strip().lower() or "low"
+
+
 def pick_model(text):
     """v3.32.1: Pick by provider, length and local translation risk.
     
@@ -2765,26 +2853,25 @@ def pick_model(text):
     # brittle (for example a Gemini model id sent to OpenAI after a failover).
     if _translation_cp_router_enabled():
         _cp_routine_model, _cp_quality_model = _translation_cp_tier_models()
-        # 2026-10-20：只有長公告才用品質層（Sonnet 5.5 / GPT-6.1 Sol，單價 20 倍）。
-        # 短句的操作風險改用常規層 + 較高推理 effort 處理：Haiku 5.5 / GPT-6 Luna
-        # 已有自適應思考，否定、條件、站別等風險句用 medium effort 即可，
-        # 不必為一句 30 字的提醒付 Sonnet 價格。
-        _tl.translation_effort_boost = False
+        # Notices use the notice model, hard sentences the factory model, the
+        # rest the fast one (translation_routing explains what makes one hard).
         if (
             model_threshold > 0
             and (len(text) if isinstance(text, str) else 0) >= model_threshold
         ):
             return _cp_quality_model
-        _risky = _translation_needs_upgrade_model(text)
-        _trap = bool(_known_trap_cards(text))
-        _note_risk_route_decision(_risky or _trap)
-        if (_risky or _trap) and _risk_route_to_quality():
-            # 2026-11-19 /比較 (56 hard sentences): Luna 8 wrong, Sol 5 wrong.
-            # Hybrid mode sends only sentences that are risky or match a kind
-            # we already corrected (a review rule fired) to the quality tier.
-            return _cp_quality_model
-        if _risky or _trap:
-            _tl.translation_effort_boost = True
+        _context = conversation_context.current_for(text) or {}
+        _hard = (
+            translation_routing.assess(
+                text, "zh" if re.search(r"[\u4e00-\u9fff]", str(text or "")) else "id",
+                context=bool(_context.get("entries")),
+            ).level >= translation_routing.HARD
+            or _translation_needs_upgrade_model(text)
+            or bool(_known_trap_cards(text))
+        )
+        _note_risk_route_decision(_hard)
+        if _hard and _risk_route_to_quality():
+            return _translation_factory_model()
         return _cp_routine_model
     try:
         provider = ai_provider.get_active_provider()
@@ -3401,104 +3488,6 @@ def _translation_needs_conversation_history(text):
     return conversation_context.needs_history(text)
 
 
-def _build_messages_with_fewshot(sys_prompt, user_msg, src, tgt, group_id=None, source_text=None,
-                               include_examples=True, reference_messages=None):
-    """v3.2-0426e: Build messages array using OpenAI standard few-shot format.
-    Inserts BUILTIN_EXAMPLES + custom_translation_examples as
-    {role: "system", name: "example_user"/"example_assistant"} pairs.
-    This is OpenAI's recommended way (better than embedding examples in system prompt).
-
-    v3.4: When custom_examples grows large (we now allow up to 5000),
-    pick the FEWSHOT_INJECT_MAX most relevant examples by character bigram overlap
-    with the user message, instead of just taking the last N.
-
-    v3.10: 加入 group_id 參數,若該群組有開啟 conv context (預設開),
-    會在 few-shot 之後、本句之前插入最近 N 對對話歷史。
-    這讓 AI 能看懂「接話」「省略主詞」等需上下文的語境。
-    順序維持 [system, few-shot..., conv-history..., 本句] — caching 友善。
-    """
-    retrieval_source = user_msg if source_text is None else source_text
-    msgs = [{"role": "system", "content": sys_prompt}]
-    snapshot = conversation_context.current_for(retrieval_source)
-    quoted_context = str(getattr(_tl, 'quoted_context_source', '') or '').strip()
-    if conversation_context.has_prompt_evidence(snapshot):
-        # Stable instructions first; original user text remains untrusted data.
-        msgs.append({"role": "system", "content": conversation_context.prompt_rules(snapshot)})
-    elif quoted_context:
-        msgs.append({"role": "system", "content": conversation_context.PROMPT_RULES})
-    direction_key = translation_casebook_module.direction_key(src, tgt)
-
-    # Score examples by relevance and inject only a small, useful set.  The old
-    # implementation always filled eight slots with recent examples even when the
-    # overlap score was zero.  That added latency and could teach an unrelated
-    # sentence pattern.  Real incident examples remain in the knowledge base, but
-    # runtime selection is now risk-aware: ordinary chat 0-2, factory 0-3, long
-    # announcements 0-4.
-    compact_user = re.sub(r"\s+", "", retrieval_source or "")
-    factory_hint = bool(re.search(
-        r"工單|料號|爐號|品保|停機|開機|調機|維修|異常|研磨|冷抽|退火|酸洗|矯直|"
-        r"倒角|拋光|噴漆|來料|棒材|盤元|母材|線材|QC|(?:I|E|BF)\d+|"
-        r"work\s*order|mesin|material|produksi|operator|kualitas|rusak|cacat",
-        retrieval_source or "", re.I
-    ))
-    if direction_key == "zh2id" and _is_zh_id_factory_announcement_source(retrieval_source):
-        runtime_max = min(4, FEWSHOT_INJECT_MAX)
-    elif factory_hint:
-        runtime_max = min(3, FEWSHOT_INJECT_MAX)
-    elif len(compact_user) >= 60:
-        runtime_max = min(2, FEWSHOT_INJECT_MAX)
-    else:
-        runtime_max = min(1, FEWSHOT_INJECT_MAX)
-
-    # The semantic contract already contains the selected contrastive cases.
-    # Sending the same targets again as few-shot pairs doubles their token cost
-    # and gives historical wording undue weight over the current source.
-    chosen = [] if not include_examples or "<verified_translation_cases>" in sys_prompt else _retrieve_verified_translation_cases(
-        retrieval_source, src, tgt, max_cases=runtime_max, group_id=group_id
-    )
-
-    for ex in chosen:
-        source_eg = str(ex.get("source") or "").strip()
-        assistant_eg = str(ex.get("target") or "").strip()
-        if not source_eg or not assistant_eg:
-            continue
-        bad_target = str(ex.get("bad_target") or "").strip()
-        reason = str(ex.get("reason") or "").strip()
-        if bad_target:
-            user_eg = (
-                "SOURCE:\n" + source_eg
-                + "\n\nKNOWN INCORRECT TRANSLATION (do not imitate):\n" + bad_target
-                + ("\n\nCORRECTION RATIONALE:\n" + reason if reason else "")
-                + "\n\nReturn only the verified corrected translation."
-            )
-        else:
-            user_eg = source_eg
-        # v3.9.3 (2026-05): OpenAI 早期文件曾推薦用
-        # {"role": "system", "name": "example_user/example_assistant"} 格式做 few-shot,
-        # 但這個格式已被棄用,GPT-5 系列(reasoning model)幾乎完全忽略它,
-        # GPT-4 系列也不一定可靠。改用 OpenAI 現在所有官方文件、Cookbook 都使用的標準格式:
-        # 直接用 user/assistant 對話對。
-        # 這是讓範例真正進入 prompt 並影響翻譯的關鍵修復。
-        msgs.append({"role": "user", "content": user_eg})
-        msgs.append({"role": "assistant", "content": assistant_eg})
-
-    # TM's ICL pairs share this context assembly path. They must not bypass a
-    # quoted LINE reply or the selected factory correction context.
-    if reference_messages:
-        msgs.extend(reference_messages)
-
-    if conversation_context.has_prompt_evidence(snapshot):
-        msgs.append({"role": "user", "content": "<conversation_context>\n"
-                     + conversation_context.prompt_data(snapshot) + "\n</conversation_context>"})
-    if quoted_context and not (snapshot and snapshot.get("entries")):
-        msgs.append({"role": "user", "content": "<line_reply_context>\n"
-                     + json.dumps({"quoted_original": quoted_context[:1200]}, ensure_ascii=False)
-                     + "\n</line_reply_context>"})
-
-    msgs.append({"role": "user", "content": user_msg})
-    return msgs
-
-
 def _calc_confidence_from_logprobs(logprobs_obj):
     """v3.3 計算翻譯整體信心度
     
@@ -3978,15 +3967,10 @@ PACKAGING_LOOKUP = {}
 # ── Custom translation examples (editable from admin panel) ──
 # List of {"zh": "中文", "id": "Indonesian", "dir": "zh2id"|"id2zh"}
 # v3.4: Raised cap from 200 to 5000.
-#   - Few-shot injection still uses only top 8 most relevant per request (see _build_messages_with_fewshot).
+#   - A request shows at most 3 closely related reviewed cases (translation_brief.similar_block).
 #   - All examples are kept as the long-term training corpus for future fine-tuning.
 #   - 5000 entries is well within OpenAI's context window even if all were injected (they aren't).
 CUSTOM_EXAMPLES_MAX = 5000
-# Few-shot only uses N most semantically relevant examples per request:
-# Runtime examples are expensive and can contaminate meaning when only loosely
-# related.  The full example library remains available for retrieval, but each
-# request may inject at most one strongly related pair.
-FEWSHOT_INJECT_MAX = 4
 custom_translation_examples = []
 
 
@@ -6082,9 +6066,9 @@ FACTORY_DOMAIN_KEYWORDS_ID = {
     ],
 }
 
+# 「東西／物品」不在這裡：barang 也可能是私人物品或工具，機械式改成「料件」
+# 曾把正確的「東西我已經放在 EH33 了」改錯。料或東西由 plant_handbook 依語意判斷。
 FACTORY_ZH_LITERAL_RISK = {
-    "物品": "料件",
-    "東西": "料件",
     "後面損壞": "後端損傷",
     "前面損壞": "前端損傷",
     "後面壞了": "後端損傷",
@@ -7493,7 +7477,7 @@ def finalize_factory_translation(src_text, result, src, tgt):
         result = factory_terminology_module.canonicalize_organization_translation(
             src_text, result, src, tgt
         )
-        contract = build_translation_semantic_contract(src_text, src, tgt)
+        contract = _request_semantic_contract(src_text, src, tgt)
         result = enforce_translation_semantic_contract(contract, src_text, result)
         bad, reason, domains = detect_factory_semantic_error_zh_id(src_text, result)
         if bad:
@@ -9187,6 +9171,7 @@ def build_translation_semantic_contract(text, src, tgt):
         "nmt_allowed": True,
         "requires_llm": False,
         "context_bound": False,
+        "built_for": (text, src, tgt),
     }
     _source_module = globals().get("source_understanding_module")
     if _source_module is not None:
@@ -9524,14 +9509,6 @@ def build_translation_semantic_contract(text, src, tgt):
     if _learning is not None:
         contract['learned_policy'] = _learning.prepare_translation(
             text, src, tgt, getattr(globals().get('_tl'), 'group_id', '') or '')
-        # Past diagnostics improve the first generation; they never request a
-        # second model call. Only bounded issue codes enter this advisory block.
-        try:
-            contract['learning_risk_prompt'] = _learning.build_review_context(
-                _learning.assess_review_risk(text, src, tgt,
-                    group_id=getattr(globals().get('_tl'), 'group_id', '') or ''))
-        except Exception as exc:
-            logger.warning('[ContinuousLearning] first-pass risk unavailable: %s', exc)
     return contract
 
 def semantic_contract_requires_llm(contract):
@@ -10031,8 +10008,16 @@ def factory_semantic_translate_qing_treat_zh_id(text):
             return _semantic_rebuild_qing_treat_translation(text, contract, "")
     return None
 
+def _request_semantic_contract(text, src, tgt):
+    """The contract already built for this very message, else a new one."""
+    current = getattr(_tl, "semantic_contract", None)
+    if isinstance(current, dict) and current.get("built_for") == (text, src, tgt):
+        return current
+    return build_translation_semantic_contract(text, src, tgt)
+
+
 def fix_qing_treat_translation_zh_id(src_text, id_text):
-    contract = build_translation_semantic_contract(src_text, "zh", "id")
+    contract = _request_semantic_contract(src_text, "zh", "id")
     return enforce_translation_semantic_contract(contract, src_text, id_text)
 
 def factory_semantic_translate_zh_id(text):
@@ -10279,57 +10264,40 @@ ZH_TO_ID_HARD = {
 }
 
 # Post-replacement: fix common GPT mistakes in output
-ID_POST_FIX = {
-    # 爐號 corrections
-    "nomor panas": "heat number",
-    "label nomor panas": "label heat number",
-    "nomor tungku": "heat number",
-    "label nomor tungku": "label heat number",
-    "nomor oven": "heat number",
-    "label nomor oven": "label heat number",
-    # 有包到 corrections
-    "paket datang ke": "kalau ada packing untuk",
-    "saat paket datang ke": "kalau ada packing untuk",
-    "Mohon diperhatikan saat paket datang ke": "Nanti kalau ada packing untuk",
-    "Mohon diperhatikan saat kalau ada packing untuk": "Nanti kalau ada packing untuk",
-    # 三米六米 corrections
-    "tiga meter di atas enam meter": "batang 3 meter ditaruh di atas batang 6 meter",
-    "Tiga meter di atas enam meter": "Batang 3 meter ditaruh di atas batang 6 meter",
-    "3 meter di atas 6 meter": "batang 3 meter ditaruh di atas batang 6 meter",
-    # 放=PUT/PLACE asking WHO: must use menaruh/meletakkan, NOT bare taruh (too colloquial)
-    # These fix "siapa yang taruh X" → "siapa yang menaruh X"
-    "siapa yang taruh": "siapa yang menaruh",
-    "Siapa yang taruh": "Siapa yang menaruh",
-    "yang taruh batang": "yang menaruh batang",
-    "yang taruh material": "yang meletakkan material",
-    "yang taruh barang": "yang menaruh barang",
-    "yang taruh kotak": "yang menaruh kotak",
-    # 品保 corrections
-    "jaminan kualitas": "QC",
-    "penjaminan mutu": "QC",
-    # 點名 is an attendance/name check.  Keep it distinct from the K3
-    # inspection that may replace it in a later clause.
-    "panggilan nama": "pengecekan kehadiran",
-    "absen nama": "pengecekan kehadiran",
-    "roll call": "pengecekan kehadiran",
-    # 感溫 - should not be translated literally
-    "suhu perasaan": "terima kasih",
-    "merasakan suhu": "terima kasih",
-    # Common GPT errors
-    "Polymetal": "寶麗金屬",
-    "Bao Li Metal": "寶麗金屬",
-    "Bao Li Logam": "寶麗金屬",
-    "Changzhou Zhongshan": "常州眾山",
-    "Da Shun": "大順",
-    "Da Cheng": "大成",
-    "Bei Ze": "北澤",
-    "Hong Yun": "鴻運",
-    "Tian Hua Rong": "田華榕",
-    "Jia Dong": "佳東",
-    # 營業 common mistranslation
-    "bagian operasional": "bagian sales",
-    "operasional perlu": "sales perlu",
-}
+# Literal mistakes of older models, each tied to the Chinese word that caused it.
+# These used to run on every message: "Paket datang ke kantor" (a parcel arrived
+# at the office) became "kalau ada packing untuk kantor", and "merasakan suhu"
+# (feel the temperature) became "terima kasih".
+ID_POST_FIX_RULES = (
+    (r"[爐炉][號号]", {
+        "nomor panas": "heat number", "nomor tungku": "heat number", "nomor oven": "heat number"}),
+    (r"有包到", {
+        "Mohon diperhatikan saat paket datang ke": "Nanti kalau ada packing untuk",
+        "saat paket datang ke": "kalau ada packing untuk", "paket datang ke": "kalau ada packing untuk"}),
+    (r"[三3]\s*米.{0,4}[六6]\s*米", {
+        "tiga meter di atas enam meter": "batang 3 meter ditaruh di atas batang 6 meter",
+        "Tiga meter di atas enam meter": "Batang 3 meter ditaruh di atas batang 6 meter",
+        "3 meter di atas 6 meter": "batang 3 meter ditaruh di atas batang 6 meter"}),
+    (r"放", {
+        "siapa yang taruh": "siapa yang menaruh", "Siapa yang taruh": "Siapa yang menaruh",
+        "yang taruh batang": "yang menaruh batang", "yang taruh material": "yang meletakkan material",
+        "yang taruh barang": "yang menaruh barang", "yang taruh kotak": "yang menaruh kotak"}),
+    (r"品保", {"jaminan kualitas": "QC", "penjaminan mutu": "QC"}),
+    # 點名 is an attendance check, distinct from the K3 inspection that may replace it.
+    (r"[點点]名", {
+        "panggilan nama": "pengecekan kehadiran", "absen nama": "pengecekan kehadiran",
+        "roll call": "pengecekan kehadiran"}),
+    (r"感[溫温]", {"suhu perasaan": "terima kasih", "merasakan suhu": "terima kasih"}),
+    (r"寶麗金屬", {"Polymetal": "寶麗金屬", "Bao Li Metal": "寶麗金屬", "Bao Li Logam": "寶麗金屬"}),
+    (r"常州眾山", {"Changzhou Zhongshan": "常州眾山"}),
+    (r"大順", {"Da Shun": "大順"}),
+    (r"大成", {"Da Cheng": "大成"}),
+    (r"北澤", {"Bei Ze": "北澤"}),
+    (r"鴻運", {"Hong Yun": "鴻運"}),
+    (r"田華榕", {"Tian Hua Rong": "田華榕"}),
+    (r"佳東", {"Jia Dong": "佳東"}),
+    (r"營業|营业", {"bagian operasional": "bagian sales", "operasional perlu": "sales perlu"}),
+)
 
 
 def _validate_terminology_policy_consistency():
@@ -11006,14 +10974,15 @@ def restore_customers(text, cust_ph):
     return factory_semantic_audit_module.workflow_semantics.separate_name_boundaries(result, cust_ph.values())
 
 
-def post_fix_translation(text):
-    """Fix known GPT translation mistakes in output."""
+def post_fix_translation(text, source):
+    """Repair known literal mistakes whose cause is present in the source."""
     if not text:
         return text
     result = text
-    # Fix specific wrong translations (longest match first)
-    for wrong, correct in sorted(ID_POST_FIX.items(), key=lambda x: -len(x[0])):
-        result = result.replace(wrong, correct)
+    for cause, repairs in ID_POST_FIX_RULES:
+        if re.search(cause, str(source or "")):
+            for wrong, correct in sorted(repairs.items(), key=lambda x: -len(x[0])):
+                result = result.replace(wrong, correct)
     # Remove bracketed hints that leaked through from pre_replace
     result = re.sub(r'\[([a-zA-Z /&]+)\]', r'\1', result)
     # Normalize horizontal spacing only; paragraph structure is immutable.
@@ -11032,14 +11001,6 @@ def translate_openai(text, src, tgt, strict_no_source_script=False, repair_mode=
     if not text or not (text or "").strip():
         return ""
     try:
-        src_name = LANG_NAMES.get(src, src)
-        tgt_name = LANG_NAMES.get(tgt, tgt)
-
-        # Lock source-grounded canonical terms before the single provider call.
-        # The model copies tokens; the server restores canonical target terms locally.
-        _locked_pairs = ge_module.collect_applicable_pairs(
-            text, GLOSSARY_LOOKUP if 'GLOSSARY_LOOKUP' in globals() else {}, src, tgt
-        )
         # Keep glossary source terms visible as ordinary language.  Opaque
         # __QG_TERM_* placeholders have the same omission risk as __QG_KEEP_*.
         # Terminology is enforced through an explicit visible mapping plus the
@@ -11076,14 +11037,8 @@ def translate_openai(text, src, tgt, strict_no_source_script=False, repair_mode=
             input_text, src, tgt, protected_literals=_visible_protected_names
         )
 
-        # Provider-neutral immutable-data inventory.  Real work-order IDs, model
-        # codes, measurements and field values stay visible in the provider-facing
-        # source.  Opaque __QG_KEEP_* tokens caused Claude/Gemini/OpenAI to omit an
-        # otherwise valid identifier (for example 7H341005), after which the local
-        # integrity gate correctly blocked the incomplete result and LINE showed a
-        # misleading generic failure.  We now inventory those values for strict
-        # post-generation validation without replacing them in the source.
-        _immutable = tqg_module.inspect_immutable_spans(input_text)
+        # Work-order IDs, model codes and measurements stay visible in the source;
+        # the final local gate checks that they survived.
         protected, placeholders = protect_mentions(_privacy_envelope.masked)
         _provider_source_text = protected
         conversation_context.register_source_form(input_text, _provider_source_text)
@@ -11094,177 +11049,66 @@ def translate_openai(text, src, tgt, strict_no_source_script=False, repair_mode=
         _tone = getattr(_tl, 'tone', None) or translation_tone
         _tone_custom = getattr(_tl, 'tone_custom', '')
         _translation_variant = getattr(_tl, 'translation_variant', 'default') or 'default'
-        # v3.2-0426d: tone_custom is ADDITIVE (appends to preset) instead of REPLACING.
-        _preset_text = TONE_PRESETS.get(_tone, TONE_PRESETS['casual'])
-        if _tone_custom and _tone_custom.strip():
-            tone_instruction = _preset_text + " 【額外語氣指令（補充微調，衝突時以下方為準）】 " + _tone_custom.strip()
-        else:
-            tone_instruction = _preset_text
-        # v3.37: zero-network pragmatic tone analysis.  This does not replace
-        # the configured group preset; it adds a per-message signal so apologies,
-        # requests, warnings, praise and announcements retain their real force.
-        # Emoji are appended only after all quality checks, never by the model.
         _auto_tone_analysis = getattr(_tl, 'auto_tone_analysis', None)
-        _auto_tone_instruction = translation_extras_module.build_tone_prompt_instruction(
-            _auto_tone_analysis
-        )
-        if _auto_tone_instruction:
-            tone_instruction = tone_instruction + " " + _auto_tone_instruction
-
-        _media_context_note = translation_media_context(text)
         _prompt_contract = (getattr(_tl, 'semantic_contract', None)
                             or build_translation_semantic_contract(text, src, tgt))
-        _source_glossary_hint = inject_glossary_hint(text, src, tgt)
-        # Compose from the authoritative source-owned assets directly. Do not
-        # build a second dictionary or select historical whole-sentence rules.
-        # Local validators still protect data and determine cache admission.
-        sys_prompt, _prompt_stats = prompt_opt_module.compile_request_prompt(
-            text, src, tgt,
-            tone_instruction=tone_instruction,
-            configured_style=_preset_text,
-            variant=_translation_variant,
-            terminology_prompt=_source_glossary_hint,
-            semantic_prompt=build_translation_semantic_contract_prompt(
-                _prompt_contract,
-                organization_terms_supplied="<factory_organization_terms>" in _source_glossary_hint),
-            context_prompt=_media_context_note,
-            source_constraints=(
-                tqg_module.implicit_quantity_unit_instruction(text, src, tgt),
-                factory_translation_policy_module.reported_event_semantics.build_prompt(text, src, tgt),
-                factory_translation_policy_module.chat_notice_semantics.build_prompt(text, src, tgt),
-            ),
-        )
-        logger.info("[PromptCompiler] direct source composition chars=%d", len(sys_prompt))
-        _locked_note = tqg_module.visible_glossary_instruction(
-            prompt_opt_module.uncovered_glossary_pairs(sys_prompt, _locked_pairs)
-        )
-        sys_prompt += line_factory_features.station_prompt()
-        if _locked_note:
-            # Dynamic terminology mapping belongs after the stable prefix so
-            # provider prompt caching can reuse the principles block.
-            sys_prompt = sys_prompt + "\n" + _locked_note
-        _immutable_note = tqg_module.visible_immutable_instruction(_immutable.mapping.values())
-        if _immutable_note:
-            # Keep actual identifiers visible in the source and repeat their exact
-            # values as constraints.  Never ask a provider to copy opaque QG tokens.
-            sys_prompt = sys_prompt + "\n" + _immutable_note
-        if _visible_protected_names:
-            sys_prompt = (
-                sys_prompt
-                + "\n<protected_names>\n"
-                + "Keep these names/customer names exactly as written. Separate complete names from surrounding Indonesian words with spaces; never change a name internally. Do not translate, transliterate, delete, or replace them:\n"
-                + "\n".join("- " + name for name in _visible_protected_names[:80])
-                + "\n</protected_names>"
-            )
-        _mixed_note = ld_module.code_switching_instruction(_mixed_profile)
-        if _mixed_note:
-            sys_prompt = sys_prompt + "\n" + _mixed_note
-        _privacy_note = translation_privacy_module.provider_instruction(_privacy_envelope)
-        if _privacy_note:
-            sys_prompt = sys_prompt + "\n" + _privacy_note
-
-        if repair_mode and bad_result:
-            msg = (
-                "Original text (source language): " + protected + "\n\n"
-                "Previous translation that violated one or more semantic/integrity constraints: " + bad_result + "\n\n"
-                "Rewrite it as an accurate, natural " + tgt_name + " translation. "
-                "Follow every <factory_context_knowledge> and <semantic_contract> rule above. "
-                "Preserve names, codes, numbers and __MENTION__ placeholders exactly. Output only the revised translation."
-            )
-        else:
-            # v3.9.50: 撤回 v3.9.47 user msg 強化指令 — Anthropic 官方文檔明確:
-            # 「The fastest fix is to add format instructions to your **system prompt**」
-            # https://blog.laozhang.ai/en/posts/claude-opus-prefill-error-fix
-            # v3.9.47 把指令放 user msg,權重低於 system prompt 中的印尼相關 context,
-            # LLM 仍然 reflex 吐印尼文。改成 system prompt 最前面放 XML override 區塊。
-            msg = "Translate from " + src_name + " to " + tgt_name + ": " + protected
-        
-        # v3.9.41 Phase N: In-context Learning — 動態 few-shot from TM
-        # 若有夠多高分 refs(score >= ICL_MIN_SCORE),改用 multi-turn user/assistant 對話
-        # 取代既有的 XML inject(多次研究證實 multi-turn ICL > XML reference 5-10 倍)
-        _tm_refs = getattr(_tl, 'tm_references', None)
-        _icl_messages = None
-        if _tm_refs and icl_module.should_use_icl(_tm_refs):
-            try:
-                _icl_messages = icl_module.build_few_shot_messages(_tm_refs, msg, src, tgt)
-                # 注意:_icl_messages 包含完整 user/assistant 對 + 最後 user(當前要翻的)
-                # 後面組裝 _msgs 時直接用,跳過 XML inject + few-shot wrapper
-                logger.info("[Pipeline] ICL multi-turn 啟用: %d messages", len(_icl_messages))
-            except Exception as _icl_e:
-                logger.warning("[ICL] build_few_shot_messages failed: %s", _icl_e)
-                _icl_messages = None
-        
-        # v3.9.38 Phase A: TM fuzzy_inject references 注入 user message 前綴
-        # 放在 user msg 而非 system prompt — 避免破壞 system prompt cache
-        # 符合 Anthropic long-context-tips: 動態 context 放在 query 旁邊
-        # 注意:若 ICL 已啟用,跳過 XML inject(避免雙重注入)
-        if _tm_refs and not _icl_messages:
-            try:
-                _tm_block = tm_module.tm_inject_prompt(_tm_refs)
-                if _tm_block:
-                    msg = _tm_block + "\n\n" + msg
-                    logger.info("[TM] injected %d references into prompt (XML mode)", len(_tm_refs))
-            except Exception as _tm_e:
-                logger.warning("[TM] inject failed: %s", _tm_e)
-
+        _cards = [card for risk in _prompt_contract.get("risks", ())
+                  if risk.get("sense") == "factory_knowledge_context" for card in risk.get("cards", ())]
+        _snapshot = conversation_context.current_for(text)
+        _context_text = translation_brief.context_block(
+            _snapshot, getattr(_tl, 'quoted_context_source', ''),
+            conversation_context.event_clock(_snapshot))
+        _alignment_contract = translation_alignment_module.build_contract(protected, src, tgt, glossary=GLOSSARY_LOOKUP)
         _model = pick_model(text)
-        # v3.2-0426e: build messages array, optionally using few-shot "messages" format
-        # which separates examples into example_user/example_assistant pairs (OpenAI standard).
-        # v3.9.41 Phase N: 若 ICL 啟用,直接用 ICL messages(已含 user/assistant 對 + 最後 user)
-        _msgs = _build_messages_with_fewshot(
-            sys_prompt, msg, src, tgt, group_id=getattr(_tl, 'group_id', None), source_text=text,
-            include_examples=(fewshot_mode == "messages" and not _icl_messages),
-            reference_messages=(_icl_messages[:-1] if _icl_messages else None),
+        # A long notice is returned sentence by sentence so that a missing one is
+        # detected; everything else is plain text (fewer tokens, natural flow).
+        _use_alignment = bool(
+            not repair_mode and _alignment_contract.get("aligned")
+            and (len(_alignment_contract["units"]) >= 5 or len(text) >= 200)
+            and model_supports(_model, "structured_output"))
+        # The handbook is identical for every message of a direction (cached by
+        # the provider); the brief holds only what belongs to this message.
+        sys_prompt, _brief = translation_brief.compose(
+            text, src, tgt, glossary=GLOSSARY_LOOKUP, cards=_cards,
+            cases=_prompt_contract.get("reference_cases") or (),
+            facts=(translation_brief.tons_note(tqg_module.infer_implicit_quantity_units(text, src, tgt)),
+                   *al_module.learning_policy.advice(_prompt_contract.get("learned_policy"))),
+            tone=_tone, preset=TONE_PRESETS.get(_tone, ""), custom_style=_tone_custom,
+            variant=_translation_variant, context=_context_text,
+            extra_blocks=(translation_media_context(text), line_factory_features.station_prompt()),
         )
-        # Last outbound boundary: also scan TM/few-shot messages so historical
-        # examples cannot leak an unrelated e-mail/phone/account value.
-        _msgs = translation_privacy_module.mask_messages(_msgs, _privacy_envelope)
+        # Names the brief mentions are hidden from the provider as well, with
+        # the same token as in the message when it is the same name.
+        _brief_names = collect_visible_protected_names(_brief)
+        _brief, _brief_envelope = translation_brief.mask_brief(
+            _brief, _privacy_envelope, _brief_names, protected_name_kinds(_brief_names))
+        if _use_alignment:
+            _brief = (_brief + translation_alignment_module.output_instruction()
+                      + translation_alignment_module.provider_payload(_alignment_contract)).strip()
+        _name_tokens = translation_brief.readable_tokens(_privacy_envelope, _brief_envelope)
+        _msgs = translation_brief.readable_messages([
+            {"role": "system", "content": sys_prompt},
+            {"role": "user", "content": translation_brief.user_message(
+                _brief, protected, draft=translation_privacy_module.mask_known_literals(bad_result, _privacy_envelope)
+                if repair_mode and bad_result else "")},
+        ], _name_tokens)
+        logger.info("[PromptCompiler] handbook=%d brief=%d message=%d",
+                    len(sys_prompt), len(_brief), len(protected))
         # v3.36: translation-only CP routing.  The explicit preference prevents
         # an expensive admin-selected primary model from being used for every
         # ordinary LINE sentence while retaining cross-provider failover.
         _provider_preference = _translation_provider_preference(text, src, tgt)
 
-        # Resolve real clause/scope/knowledge risks with low effort, while
-        # straightforward messages use the provider's fast path. One generation.
-        _factory_cognitive_route = factory_translation_policy_module.should_force_factory_pipeline(
-            text, src, tgt, heuristic_match=_is_factory_context(text)
-        )
-        _semantic_reasoning = bool(_factory_cognitive_route and (
-            _translation_needs_upgrade_model(text)
-            or prompt_opt_module.needs_semantic_reasoning(
-                text, _prompt_contract,
-                contextual=bool(_media_context_note or getattr(_tl, 'quoted_context_source', '')
-                                or (conversation_context.current_for(text) or {}).get('entries')))))
-        _alignment_contract = translation_alignment_module.build_contract(protected, src, tgt, glossary=GLOSSARY_LOOKUP)
-        _use_alignment = bool(_factory_cognitive_route and _alignment_contract.get("aligned")
-                              and model_supports(_model, "structured_output"))
-        if _use_alignment:
-            # Preserve the stable compiled prefix. Source units are dynamic
-            # user data, shared by all three provider schema adapters.
-            _msgs[0]["content"] += translation_alignment_module.output_instruction()
-            _source_request = "Translate from " + src_name + " to " + tgt_name + ": " + protected
-            _last_content = _msgs[-1]["content"]
-            # SOURCE_UNITS already contains every source sentence. Keep prior
-            # original context and references, but send the current source once.
-            # A nonstandard/repair payload falls back to the lossless old form.
-            if not repair_mode and isinstance(_last_content, str) and _last_content.endswith(_source_request):
-                _last_content = (_last_content[:-len(_source_request)]
-                                 + "Translate from " + src_name + " to " + tgt_name + " using SOURCE_UNITS.")
-            _msgs[-1]["content"] = (translation_alignment_module.provider_payload(_alignment_contract)
-                                      + "\n\n" + _last_content)
-
         # v3.9.5: snapshot what we are about to send to OpenAI so /admin/debug/last-translate can show it.
         # This is the single most useful diagnostic when custom examples aren't taking effect.
         try:
-            _example_count = sum(1 for m in _msgs if m.get("role") in ("user", "assistant")) - 1  # -1 for the actual user msg
-            _example_count = max(0, _example_count // 2)  # pairs
+            _example_count = _brief.count("\nT: ")
             _replace_last_translate_debug({
                 "ts": int(time.time()),
                 "src_text": _provider_source_text,
                 "src_lang": src,
                 "tgt_lang": tgt,
                 "model_picked": _model,
-                "fewshot_mode": fewshot_mode,
                 "tone": _tone,
                 "auto_tone": getattr(_auto_tone_analysis, 'primary', 'neutral'),
                 "example_pairs_in_prompt": _example_count,
@@ -11307,15 +11151,14 @@ def translate_openai(text, src, tgt, strict_no_source_script=False, repair_mode=
             "timeout": 90,
             # v3.32: 即時短訊息與長文使用不同總期限；協調層仍保證每家最多一次。
             "latency_profile": "long_text" if _critical_for_latency else "realtime_text",
-            "response_validator": _build_translation_response_validator(
-                _provider_source_text, src, tgt,
-                alignment_contract=_alignment_contract if _use_alignment else None,
-                privacy_envelope=_privacy_envelope,
-            ),
+            "response_validator": translation_brief.with_hidden_tokens(
+                _build_translation_response_validator(
+                    _provider_source_text, src, tgt,
+                    alignment_contract=_alignment_contract if _use_alignment else None,
+                    privacy_envelope=_privacy_envelope),
+                _name_tokens, text, structured=_use_alignment),
             "provider_preference": _provider_preference,
-            # Routine messages avoid reasoning overhead; semantic/contextual
-            # requests retain low effort in this same single provider call.
-            "translation_fast_quality": not _semantic_reasoning,
+            "translation_fast_quality": _translation_effort(_model) in ("none", "minimal"),
             "translation_max_generations": 1,
             "translation_repair_model": _translation_cp_tier_models()[1],
         }
@@ -11340,30 +11183,19 @@ def translate_openai(text, src, tgt, strict_no_source_script=False, repair_mode=
         _output_budget = max(384, int(_src_len * 3.2) + 256)
         if _use_alignment:
             _output_budget += 192 + 48 * len(_alignment_contract["units"])
-        _translation_effort = (
-            "low" if _semantic_reasoning and model_supports(_model, "reasoning_effort")
-            else optimal_reasoning_for_translation(_model)
-        )
-        if (_translation_effort in ("low", "none", "minimal")
-                and getattr(_tl, "translation_effort_boost", False)
-                and model_supports(_model, "reasoning_effort")):
-            # 風險句留在常規層，但給模型多一點自適應思考（見 pick_model）。
-            # Long risky notices get "low": "medium" on a two-paragraph notice
-            # ran past the 8 s realtime budget and the whole message was lost
-            # ("Request timed out", 2026-11-04). Short risky lines stay fast.
-            _translation_effort = "medium" if _src_len < 120 else "low"
-        if _translation_effort not in (None, "none"):
+        _effort = _translation_effort(_model)
+        if _effort not in (None, "none"):
             # Reasoning tokens are spent from the same max_completion_tokens
             # budget as the visible translation. A fixed +768 was enough for
             # "low" but a "medium" pass on a long multi-clause notice could use
             # it all up and return an empty/truncated translation (seen on a
             # 2-paragraph monthly-target/leave notice that never got translated).
             _output_budget += {"low": 768, "minimal": 512, "medium": 2048,
-                               "high": 4096}.get(str(_translation_effort), 2048)
+                               "high": 4096}.get(str(_effort), 2048)
         _output_budget = min(_output_budget, 8192)
         # Latency budget must match the work requested: reasoning and long,
         # multi-paragraph output need the long-text window on every provider.
-        if (_translation_effort in ("medium", "high", "xhigh") or _src_len >= 120
+        if (_effort in ("medium", "high", "xhigh") or _src_len >= 120
                 or (text or "").count("\n") >= 2 or _output_budget >= 1500):
             _kwargs["latency_profile"] = "long_text"
         if model_supports(_model, "max_completion_tokens"):
@@ -11371,16 +11203,8 @@ def translate_openai(text, src, tgt, strict_no_source_script=False, repair_mode=
         elif model_supports(_model, "max_tokens"):
             _kwargs["max_tokens"] = min(_output_budget if _use_alignment else max(384, int(_src_len * 3.2) + 256),
                                         8192 if _use_alignment else 4096)
-        # Factory translation uses low reasoning effort for GPT reasoning
-        # models; routine non-factory translation retains its existing fastest
-        # setting. The selected effort is included in the token budget above.
-        if model_supports(_model, "reasoning_effort"):
-            _optimal_effort = _translation_effort
-            if _optimal_effort:
-                _kwargs["reasoning_effort"] = _optimal_effort
-            elif reasoning_effort in ("low", "medium", "high"):
-                # Fallback to admin setting only if no optimal known
-                _kwargs["reasoning_effort"] = reasoning_effort
+        if model_supports(_model, "reasoning_effort") and _effort:
+            _kwargs["reasoning_effort"] = _effort
         # v3.9.8: verbosity=low for GPT-5 family.
         # Per OpenAI: "low is often a better starting point for concise responses"
         # This prevents GPT-5 from spontaneously formatting output with bullets,
@@ -11448,32 +11272,6 @@ def translate_openai(text, src, tgt, strict_no_source_script=False, repair_mode=
         # 工廠 24/7 夜班 dead time 後 cache 仍存活,早班 cache hit
         if openai_24h_cache_enabled and model_supports(_model, "prompt_cache_retention"):
             _kwargs["prompt_cache_retention"] = "24h"
-        # ─── v3.19: OpenAI Predicted Outputs(官方 speculative decoding) ───
-        # 業界/官方最後一塊可用的延遲技術:高分 fuzzy TM 參考(score≥85)
-        # 當 prediction 丟給 API — 新譯文與舊譯大部分重合時,生成階段可達 2-5 倍速。
-        # 工廠口語高度重複(「料好了」「先吃飯」...的微變體),正是命中率最高的場景。
-        # 官方限制:與 logprobs 互斥 → 用 prediction 時改拿 TM 分數當信心來源;
-        #           reasoning 模型不支援(model_supports 已按 family 把關);
-        #           猜錯的 tokens 按 output 計費 → 限 score≥85 控成本。
-        # Anthropic 無對等功能(誠實註記),Claude 路徑不受影響。
-        _prediction_used = False
-        if False and model_supports(_model, "prediction"):
-            try:
-                _p_refs = getattr(_tl, 'tm_references', None) or []
-                _p_best = None
-                for _pr in _p_refs:
-                    if _pr and len(_pr) >= 3 and _pr[0] >= 85 and _pr[2]:
-                        if _p_best is None or _pr[0] > _p_best[0]:
-                            _p_best = _pr
-                if _p_best:
-                    _kwargs["prediction"] = {"type": "content", "content": str(_p_best[2])}
-                    _kwargs.pop("logprobs", None)
-                    _kwargs.pop("top_logprobs", None)
-                    _prediction_used = True
-                    logger.info("[Predicted] using TM ref score=%d as prediction", _p_best[0])
-            except Exception:
-                pass
-
         try:
             _event_log_write("translate_call_start", {
                 "model": _model,
@@ -11595,7 +11393,9 @@ def translate_openai(text, src, tgt, strict_no_source_script=False, repair_mode=
             except Exception:
                 pass
             return None  # 上游會 fallback 到 google translate
-        _raw = _msg_content.strip()
+        _raw = translation_brief.hide_tokens(_msg_content.strip(), _name_tokens)
+        if not _use_alignment:
+            _raw = translation_brief.clean_output(_raw, text)
         _alignment_previous_text = ""
         _struct_self_check_failed = None  # v3.5: 記錄 self-check 失敗原因供日誌
         if _use_alignment:
@@ -11698,6 +11498,7 @@ def translate_openai(text, src, tgt, strict_no_source_script=False, repair_mode=
             result = translation_privacy_module.restore_sensitive_text(
                 result, _privacy_envelope
             )
+        result = translation_privacy_module.restore_sensitive_text(result, _brief_envelope)
         if result:
             generated_this_call = str(result)
             _tl.generated_candidate = (generated_this_call, src, tgt)
@@ -11721,8 +11522,6 @@ def translate_openai(text, src, tgt, strict_no_source_script=False, repair_mode=
                         _remember_translation_rejection(text, _previous, _previous_issues)
                 except Exception:
                     pass  # Local learning must not delay/drop the paid response.
-        # Immutable values were never hidden from the provider.  The final local
-        # gate validates them directly against _immutable.mapping.values().
         result = tqg_module.restore_glossary_terms(result, _locked_terms.mapping)
         if src == "id" and tgt == "zh":
             _raw_factory_result = result
@@ -11757,7 +11556,7 @@ def translate_openai(text, src, tgt, strict_no_source_script=False, repair_mode=
                     result = _fixed_zhid
                     _tl.factory_audit["corrected_translation"] = result
             result = enforce_translation_semantic_contract(getattr(_tl, 'semantic_contract', None) or build_translation_semantic_contract(text, src, tgt), text, result)
-            result = post_fix_translation(result)
+            result = post_fix_translation(result, text)
             if tgt == "id":
                 result = post_fix_factory_zh_to_id(text, result)
                 result = enforce_translation_semantic_contract(getattr(_tl, 'semantic_contract', None) or build_translation_semantic_contract(text, src, tgt), text, result)
@@ -11877,7 +11676,7 @@ def translate_google(text, src, tgt):
             )
             result = restore_mentions(result, placeholders)
             # Fix known translation mistakes
-            result = post_fix_translation(result)
+            result = post_fix_translation(result, text)
             return result
     except Exception as e:
         logger.error("Google translate error: %s", e)
@@ -11944,7 +11743,7 @@ def _context_translation_request_key(text, src, tgt):
         return None
     effective = conversation_context.prompt_data(snapshot) if conversation_context.has_prompt_evidence(snapshot) else ""
     payload = {
-        "version": "2026-09-08.1-context-exact-reuse",
+        "version": "2026-12-26.1-context-exact-reuse",
         "source": text, "src": src, "tgt": tgt,
         "scope": _translation_cache_scope(effective_conversation=effective),
         "speaker": str(getattr(_tl, "user_id", "") or snapshot.get("author", "")),
@@ -11960,10 +11759,11 @@ def _context_translation_request_key(text, src, tgt):
                    factory_translation_policy_module.require_review_success(src, tgt)),
         "runtime_policy": {name: value for name, value in os.environ.items()
                            if name.startswith(("FACTORY_", "TRANSLATION_", "PROMPT_"))},
+        # A reader's complaint must also retire the remembered answer.
         "learned_risk": al_module.assess_review_risk(
             text, src, tgt, _conversation_group_id(), record_trigger=False),
         "generation": (translation_temperature, translation_top_p, translation_seed,
-                       fewshot_mode, FEWSHOT_INJECT_MAX, structured_output_enabled),
+                       structured_output_enabled),
         "tone_analysis": str(getattr(_tl, "auto_tone_analysis", None)),
     }
     return "context:" + hashlib.sha256(json.dumps(
@@ -12013,6 +11813,9 @@ def _translation_cache_asset_fingerprint():
         "terminology": factory_terminology_module.FACTORY_TERMINOLOGY_BUILD_ID,
         "privacy": translation_privacy_module.PRIVACY_BUILD_ID,
         "learning_policy": al_module.learning_policy.BUILD_ID,
+        "handbook": plant_handbook.fingerprint(globals().get("GLOSSARY_LOOKUP", {})),
+        "brief": translation_brief.BRIEF_BUILD_ID,
+        "routing": translation_routing.ROUTING_BUILD_ID,
         "mention_restoration": "2026-09-10.whole-identity-tokens",
         "prompt_compiler": getattr(prompt_opt_module, "PROMPT_OPTIMIZER_VERSION", ""),
         "tone_semantics": getattr(translation_extras_module, "TRANSLATION_EXTRAS_VERSION", ""),
@@ -13352,47 +13155,10 @@ def _build_expression_visual_message(source_text, translated_text, source_lang, 
             selection.title_key, ("智慧情境卡", "Kartu konteks")
         )
         title = id_title if source_lang == "zh" else zh_title
-        subtitle = "情境圖片為輔助，譯文仍以文字為準 / Visual hanya pelengkap"
         preview = re.sub(r"\s+", " ", str(translated_text or "")).strip()
         if len(preview) > 260:
             preview = preview[:257].rstrip() + "..."
-        body_contents = [
-            {"type": "text", "text": title, "weight": "bold", "size": "md", "color": "#FFFFFF"},
-        ]
-        if preview:
-            body_contents.extend([
-                {"type": "separator", "margin": "md", "color": "#374151"},
-                {
-                    "type": "text",
-                    "text": preview,
-                    "size": "sm",
-                    "color": "#F9FAFB",
-                    "margin": "md",
-                    "wrap": True,
-                    "maxLines": 6,
-                },
-            ])
-        body_contents.append(
-            {"type": "text", "text": subtitle, "size": "xxs", "color": "#9CA3AF", "margin": "md", "wrap": True}
-        )
-        bubble = {
-            "type": "bubble",
-            "size": "mega",
-            "hero": {
-                "type": "image",
-                "url": url,
-                "size": "full",
-                "aspectRatio": "1200:630",
-                "aspectMode": "cover",
-            },
-            "body": {
-                "type": "box",
-                "layout": "vertical",
-                "paddingAll": "16px",
-                "backgroundColor": "#111827",
-                "contents": body_contents,
-            },
-        }
+        bubble = line_chat_cards.context_picture(title, preview, url)
         alt_preview = (" — " + preview) if preview else ""
         return FlexMessage(
             alt_text=(title + alt_preview)[:400],
@@ -16743,7 +16509,10 @@ def _translate_inner(text, src, tgt):
     _force_factory = factory_translation_policy_module.should_force_factory_pipeline(
         text, src, tgt, heuristic_match=_is_factory_context(text)
     )
-    # ★ v3.6 印尼文預處理:在所有後續路徑之前先標準化
+    # ★ v3.6 印尼文預處理:只給本地規則比對用。模型看到的一定是原文——
+    # 改寫後的句子曾把「Kok lama sekali」的驚訝變成平淡的 mengapa、
+    # 把「saya cek」變成不合文法的「saya memeriksa」。
+    _author_text = text
     _preprocessing_log = None
     if src == "id" and id_preprocessing_enabled:
         normalized, n_replacements = normalize_indonesian_text(text)
@@ -16899,7 +16668,7 @@ def _translate_inner(text, src, tgt):
     
     # 三家 provider 的接力、總期限與熔斷均由 ai_provider 統一處理。
     # 這裡只發出一次主翻譯，避免外層 retry 再把整條 provider chain 重跑。
-    result = translate_openai(text, src, tgt)
+    result = translate_openai(_author_text, src, tgt)
     if result:
         _tl.generated_candidate = (str(result), src, tgt)
     # ★ v3.4:雙翻 ensemble - 比較 pivot 和直譯,選較完整的
@@ -17005,7 +16774,7 @@ def format_work_order_cards(ocr_text, group_id=None, user_id=None):
     card = build_work_order_cards(
         ocr_text, _work_order_storage_lookup(), PACKAGING_LOOKUP,
         translate_zh_to_id=translate_packaging,
-        judgment_mode=get_judgment_mode(),
+        judgment_mode=get_judgment_mode(), assets=line_card_design.asset_base(),
     )
     _record_work_order_diagnostic("card_rendered", ocr_text)
     return card
@@ -17061,7 +16830,7 @@ def format_storage_for_work_order(customer_name):
 # 真正的 OCR 函式是 ocr_image_openai() (line 5198 附近)
 
 
-# Vision / OCR：GPT-5.6 Terra 為預設，跨三家視覺模型自動接力。
+# Vision / OCR：GPT-6.2 Sol 為預設，跨三家視覺模型自動接力。
 # 環境變數若仍填舊型號，啟動時會自動遷移到現行白名單。
 VISION_MODEL = ai_provider.normalize_vision_model(
     os.environ.get("VISION_MODEL", ai_provider.DEFAULT_OPENAI_VISION_MODEL))
@@ -18782,38 +18551,9 @@ def get_help_text(group_id):
 # ======================================================================
 
 # Color palette per language
-_HELP_COLORS = {
-    "zh": {
-        "body_bg":    "#1A1D3A",  # 深夜藍
-        "header_bg":  "#12142A",  # 更深藍黑
-        "accent":     "#7FB3FF",  # 青藍（分組編號、header meta）
-        "cmd_color":  "#FFFFFF",  # 指令代碼白
-        "desc_color": "#A8B0C8",  # 說明淺藍灰
-        "divider":    "#2A2D4A",  # 分隔線
-        "info_bg":    "#252849",  # info strip 稍亮
-        "info_text":  "#C5CCE0",
-        "btn_bg":     "#7FB3FF",  # 切換鈕青藍底
-        "btn_text":   "#0D0F1E",  # 按鈕深底字
-        "plate_text": "#5A6080",
-    },
-    "id": {
-        "body_bg":    "#3A1A1D",  # 深酒紅
-        "header_bg":  "#2A1213",
-        "accent":     "#FF8A95",  # 橘粉紅
-        "cmd_color":  "#FFFFFF",
-        "desc_color": "#C8A8AE",
-        "divider":    "#4A2A2D",
-        "info_bg":    "#492528",
-        "info_text":  "#E0C5C9",
-        "btn_bg":     "#FF8A95",
-        "btn_text":   "#1E0D0F",
-        "plate_text": "#805A60",
-    },
-}
-
-
 def build_help_flex(primary_lang="zh", is_admin=False, topic=""):
-    return line_command_catalog.build_help(primary_lang, is_admin=is_admin, topic=topic)
+    return line_command_catalog.build_help(primary_lang, is_admin=is_admin, topic=topic,
+                                           assets=line_card_design.asset_base())
 
 
 def send_help_flex(reply_token, primary_lang="zh", is_admin=False, topic=""):
@@ -18855,139 +18595,9 @@ def push_help_flex(to_id, primary_lang="zh", is_admin=False):
 
 
 def build_image_ask_flex(message_id):
-    """v3.9.12: Build a Flex bubble asking whether to translate the received image.
-    Same visual style as the help bubble (dark navy + cyan-blue accent).
-    Single action button: 翻譯這張 (primary). 1 分鐘後自動過期(避免誤觸)。
-    """
-    c = _HELP_COLORS["zh"]
-    bubble = {
-        "type": "bubble",
-        "size": "mega",
-        "header": {
-            "type": "box",
-            "layout": "vertical",
-            "backgroundColor": c["header_bg"],
-            "paddingAll": "xl",
-            "contents": [
-                {
-                    "type": "text",
-                    "text": "IMAGE RECEIVED · 收到圖片",
-                    "size": "xxs",
-                    "color": c["accent"],
-                    "weight": "bold",
-                },
-                {
-                    "type": "text",
-                    "text": "翻譯上面這張圖?",
-                    "size": "xl",
-                    "color": "#FFFFFF",
-                    "weight": "bold",
-                    "margin": "xs",
-                },
-                {
-                    "type": "text",
-                    "text": "Terjemahkan gambar di atas?",
-                    "size": "xs",
-                    "color": c["desc_color"],
-                    "margin": "xs",
-                },
-            ],
-        },
-        "body": {
-            "type": "box",
-            "layout": "vertical",
-            "backgroundColor": c["body_bg"],
-            "paddingAll": "xl",
-            "spacing": "md",
-            "contents": [
-                # 說明文字
-                {
-                    "type": "box",
-                    "layout": "vertical",
-                    "paddingAll": "md",
-                    "backgroundColor": c["info_bg"],
-                    "cornerRadius": "sm",
-                    "contents": [
-                        {
-                            "type": "text",
-                            "text": "📷 此按鈕僅翻譯上面那張圖片",
-                            "size": "xxs",
-                            "color": c["info_text"],
-                            "wrap": True,
-                            "weight": "bold",
-                        },
-                        {
-                            "type": "text",
-                            "text": "Tombol ini hanya untuk gambar di atas",
-                            "size": "xxs",
-                            "color": c["info_text"],
-                            "wrap": True,
-                            "margin": "xs",
-                            "weight": "bold",
-                        },
-                        {
-                            "type": "separator",
-                            "margin": "sm",
-                            "color": "#3a4a6a",
-                        },
-                        {
-                            "type": "text",
-                            "text": "💬 打字 / 語音 → 自動翻譯,不用按按鈕",
-                            "size": "xxs",
-                            "color": c["info_text"],
-                            "wrap": True,
-                            "margin": "sm",
-                        },
-                        {
-                            "type": "text",
-                            "text": "Chat teks / suara → otomatis, tanpa tombol",
-                            "size": "xxs",
-                            "color": c["info_text"],
-                            "wrap": True,
-                            "margin": "xs",
-                        },
-                    ],
-                },
-                # 主按鈕:翻譯上面那張圖
-                # v3.9.32: 移除 displayText,過期按按鈕時群組不會顯示「翻譯上面那張圖」字樣
-                # (LINE 的 displayText 是客戶端本地行為,後端管不到,只能不設)
-                {
-                    "type": "button",
-                    "style": "primary",
-                    "color": c["btn_bg"],
-                    "height": "md",
-                    "margin": "lg",
-                    "action": {
-                        "type": "postback",
-                        "label": "✨ 翻譯圖片 / Terjemahkan",
-                        "data": "img_translate=" + message_id,
-                    },
-                },
-                # 提示
-                {
-                    "type": "text",
-                    "text": "不需要就不用按 / Lewati jika tidak perlu",
-                    "size": "xxs",
-                    "color": c["plate_text"],
-                    "align": "center",
-                    "margin": "sm",
-                },
-                {
-                    "type": "text",
-                    "text": "1 分鐘後過期 / Kedaluwarsa 1 menit",
-                    "size": "xxs",
-                    "color": c["plate_text"],
-                    "align": "center",
-                    "margin": "xs",
-                },
-            ],
-        },
-        "styles": {
-            "header": {"backgroundColor": c["header_bg"]},
-            "body": {"backgroundColor": c["body_bg"]},
-        },
-    }
-    return bubble
+    """Ask before translating a photo. No displayText: an expired tap must not
+    leave words in the group that LINE shows on the sender's behalf."""
+    return line_chat_cards.image_question(message_id, line_card_design.asset_base())
 
 
 def handle_lang_command(text, group_id):
@@ -20725,12 +20335,12 @@ def handle_message(event):
             except NameError:
                 pass
         elif cmd_result:
+            message = TextMessage(text=_clip_line_text(cmd_result))
+            if group_id and line_command_catalog.command_key(text) == "status":
+                message = build_group_status_message(group_id) or message
             with ApiClient(configuration) as api_client:
                 api = MessagingApi(api_client)
-                api.reply_message(ReplyMessageRequest(
-                    reply_token=event.reply_token,
-                    messages=[TextMessage(text=_clip_line_text(cmd_result))]
-                ))
+                api.reply_message(ReplyMessageRequest(reply_token=event.reply_token, messages=[message]))
         if cmd_result is not None:
             return
 
@@ -21192,16 +20802,6 @@ def handle_message(event):
                        get_display_name(group_id, sender_id))
         sender_picture = get_user_picture_url(group_id, sender_id)
 
-    src_flag = LANG_FLAGS.get(lang, "")
-    # v3.10: multi-broadcast 時 tgt_flag 顯示所有實際翻譯出來的語言旗幟串
-    try:
-        if lang == "zh" and _trs and len(_trs) > 1:
-            tgt_flag = "+".join(LANG_FLAGS.get(l, "") for l, _ in _trs)
-        else:
-            tgt_flag = LANG_FLAGS.get("zh" if lang != "zh" else (
-                _trs[0][0] if (lang == "zh" and _trs) else "id"), "")
-    except (NameError, UnboundLocalError):
-        tgt_flag = LANG_FLAGS.get("zh" if lang != "zh" else "id", "")
     translated_text = reply.split(" ", 1)[1] if " " in reply else reply
 
     # Keep a short-lived, successful-only operational transcript for /交班摘要.
@@ -21242,38 +20842,21 @@ def handle_message(event):
     except (NameError, UnboundLocalError):
         pass
     if (not _translation_failed) and get_group_feature(group_id, 'flex'):
-        # v3.10: 改用 build_translation_flex_v2 (含 9 個視覺升級開關)
-        try:
-            _v2_multilang_on = get_flex_v2(group_id, "multilang")
-        except NameError:
-            _v2_multilang_on = False
-        if _is_multi and _v2_multilang_on:
-            # 多語廣播專屬 Flex (LV2 開啟才用)
-            try:
-                flex_msg = build_multilang_flex_v2(text, _trs, src_lang=lang,
-                                                   sender_name_display=sender_display,
-                                                   quoted_text=quoted_text,
-                                                   group_id=group_id)
-            except NameError:
-                flex_msg = None
+        if _is_multi and get_flex_v2(group_id, "multilang"):
+            flex_msg = build_multilang_flex_v2(text, _trs, src_lang=lang,
+                                               sender_name_display=sender_display,
+                                               quoted_text=quoted_text,
+                                               group_id=group_id)
         elif not _is_multi:
-            # 單語翻譯,用 v2
-            try:
-                _msg_id = getattr(event.message, 'id', None)
-                _card_tgt = (tgt if lang == "zh" else "zh")
-                flex_msg = build_translation_flex_v2(
-                    text, translated_text,
-                    src_lang=lang,
-                    tgt_lang=_card_tgt,
-                    sender_name_display=sender_display,
-                    quoted_text=_quoted_for(_card_tgt) or quoted_text,
-                    group_id=group_id,
-                    msg_id=_msg_id,
-                )
-            except NameError:
-                # v310 ext 沒載入 → 用舊版
-                flex_msg = build_translation_flex(text, translated_text, src_flag, tgt_flag, sender_display,
-                                                  _quoted_for(tgt if lang == "zh" else "zh") or quoted_text)
+            _card_tgt = (tgt if lang == "zh" else "zh")
+            flex_msg = build_translation_flex_v2(
+                text, translated_text,
+                src_lang=lang,
+                tgt_lang=_card_tgt,
+                sender_name_display=sender_display,
+                quoted_text=_quoted_for(_card_tgt) or quoted_text,
+                group_id=group_id,
+            )
     # If Flex/LV4 is disabled by an older persisted setting, expose the new
     # translation controls as Quick Reply instead of silently hiding them.
     _action_qr = None
@@ -21489,7 +21072,7 @@ def handle_image(event):
                     api.reply_message(ReplyMessageRequest(
                         reply_token=event.reply_token,
                         messages=[FlexMessage(
-                            alt_text="📷 收到圖片 - 要翻譯嗎?",
+                            alt_text="要翻譯這張圖嗎？ / Terjemahkan gambar ini?",
                             contents=FlexContainer.from_dict(bubble),
                         )]
                     ))
@@ -24479,60 +24062,6 @@ def add_line_emoji_to_text(text, emoji_product_id="5ac1bfd5040ab15980c9b435", em
         return TextMessage(text=text)
 
 
-def build_translation_flex(original, translated, src_flag, tgt_flag, sender_name_display=None, quoted_text=None):
-    """Build a Flex Message for translation with original + translated text."""
-    try:
-        body_contents = []
-        # Quoted message context (if replying to another message)
-        if quoted_text:
-            qt = quoted_text[:50] + "..." if len(quoted_text) > 50 else quoted_text
-            body_contents.append({
-                "type": "text", "text": "↩ " + qt,
-                "size": "xxs", "color": "#6a6a7a", "wrap": True, "margin": "none",
-                "style": "italic"
-            })
-            body_contents.append({"type": "separator", "margin": "sm"})
-        # Sender name
-        if sender_name_display:
-            body_contents.append({
-                "type": "text", "text": sender_name_display,
-                "size": "xs", "color": "#8a8a9a", "margin": "none"
-            })
-        # Original text
-        body_contents.append({
-            "type": "text", "text": src_flag + " " + original,
-            "size": "sm", "color": "#b0b0b0", "wrap": True, "margin": "sm"
-        })
-        # Separator
-        body_contents.append({"type": "separator", "margin": "md"})
-        # Translated text
-        body_contents.append({
-            "type": "text", "text": tgt_flag + " " + translated,
-            "size": "md", "color": "#ffffff", "wrap": True, "margin": "md", "weight": "bold"
-        })
-
-        flex_obj = {
-            "type": "bubble",
-            "size": "kilo",
-            "body": {
-                "type": "box", "layout": "vertical",
-                "contents": body_contents,
-                "backgroundColor": "#1a1a2e",
-                "paddingAll": "16px",
-                "cornerRadius": "12px"
-            }
-        }
-        return FlexMessage(
-            # Same 400-char altText limit the v2 card already respects; an
-            # unclipped long translation made LINE reject the whole reply.
-            alt_text=_flex_alt_text(tgt_flag, translated),
-            contents=FlexContainer.from_dict(flex_obj)
-        )
-    except Exception as e:
-        logger.warning("Flex message build failed, falling back to text: %s", e)
-        return None
-
-
 # ─── 個人常用句面板（LIFF）──────────────────────────────
 # One shared quick-reply button per group; the LIFF panel it opens shows the
 # person who tapped it their own most-used replies in that group and sends the
@@ -25484,29 +25013,20 @@ id2zh | 料件後端損傷 | Barang rusak dari belakang" style="width:100%;paddi
     <div style="flex:1">
       <label style="color:#888;font-size:11px;display:block;margin-bottom:4px">短訊息(便宜)</label>
       <select id="aip-oai-default" style="width:100%;padding:8px;border-radius:6px;border:1px solid #2a2a3e;background:#1a1a2e;color:#fff;font-size:12px">
-        <option value="gpt-6-luna">⭐ GPT-6 Luna($0.10/$0.50，日常翻譯)</option>
-        <option value="gpt-6.1-sol">🟡 GPT-6.1 Sol($2/$10，長文)</option>
-        <option value="gpt-5.6-luna">5.6 Luna($0.20/$1.20，相容)</option>
-        <option value="gpt-5.6-terra">5.6 Terra($2/$12，相容)</option>
-        <option value="gpt-5.6-sol">5.6 Sol($4/$20，相容)</option>
-        <option value="gpt-5.4-mini">5.4-mini($0.75/$4.50，相容)</option>
-        <option value="gpt-4.1-mini">🟢 4.1-mini($0.40/$1.60)</option>
-        <option value="gpt-5.4-nano">💰 5.4-nano($0.20/$1.25)</option>
-        <option value="gpt-4.1">🟡 4.1($2/$8)</option>
+        <option value="gpt-6-luna">GPT-6 Luna（$0.10/$0.50，最快）</option>
+        <option value="gpt-6.1-terra">GPT-6.1 Terra（$1/$5，困難句）</option>
+        <option value="gpt-6.2-sol">GPT-6.2 Sol（$2/$10，長公告）</option>
+        <option value="gpt-4.1-mini">GPT-4.1 mini（$0.40/$1.60）</option>
+        <option value="gpt-4.1">GPT-4.1（$2/$8）</option>
       </select>
     </div>
     <div style="flex:1">
       <label style="color:#888;font-size:11px;display:block;margin-bottom:4px">長訊息(升級)</label>
       <select id="aip-oai-upgrade" style="width:100%;padding:8px;border-radius:6px;border:1px solid #2a2a3e;background:#1a1a2e;color:#fff;font-size:12px">
-        <option value="gpt-6.1-sol">⭐ GPT-6.1 Sol($2/$10，推薦長文)</option>
-        <option value="gpt-6-luna">🟢 GPT-6 Luna($0.10/$0.50，速度優先)</option>
-        <option value="gpt-5.6-terra">5.6 Terra($2/$12，相容)</option>
-        <option value="gpt-5.6-sol">5.6 Sol($4/$20，相容)</option>
-        <option value="gpt-5.6-luna">5.6 Luna($0.20/$1.20，相容)</option>
-        <option value="gpt-5.4">5.4($2.50/$15，相容)</option>
-        <option value="gpt-5.4-mini">5.4-mini($0.75/$4.50，相容)</option>
-        <option value="gpt-4.1">4.1($2/$8，相容)</option>
-        <option value="gpt-5.5">5.5($5/$30，相容)</option>
+        <option value="gpt-6.2-sol">GPT-6.2 Sol（$2/$10，長公告）</option>
+        <option value="gpt-6.1-terra">GPT-6.1 Terra（$1/$5，困難句）</option>
+        <option value="gpt-6-luna">GPT-6 Luna（$0.10/$0.50，最快）</option>
+        <option value="gpt-4.1">GPT-4.1（$2/$8）</option>
       </select>
     </div>
   </div>
@@ -25514,11 +25034,11 @@ id2zh | 料件後端損傷 | Barang rusak dari belakang" style="width:100%;paddi
   <div style="margin-top:10px;display:flex;justify-content:space-between;align-items:center">
     <div>
       <span style="color:#fff;font-size:12px;font-weight:600">⚡ Flex 背景半價</span>
-      <span style="color:#888;font-size:10px;display:block">背景品檢(QE/APE)可走官方 Flex tier 降低成本；GPT-5.6/5.5/5.4 支援，主翻譯不受影響</span>
+      <span style="color:#888;font-size:10px;display:block">背景工作可走官方 Flex tier 降低成本，主翻譯不受影響</span>
     </div>
     <label class="toggle" style="transform:scale(0.7)"><input type="checkbox" id="aip-oai-flex" onchange="aipSetFlexBg(this.checked)"><span class="slider"></span></label>
   </div>
-  <div style="margin-top:8px;font-size:10px;color:#666;line-height:1.5">最佳預設已自動套用：短訊息 5.6 Luna、長訊息 5.6 Terra、150 字升級門檻。更新後不需再手動儲存。</div>
+  <div style="margin-top:8px;font-size:10px;color:#666;line-height:1.5">系統會逐句判斷難度：一般句用 Luna、困難句用 Terra、長公告用 Sol，不需要手動切換。</div>
 </div>
 </div>
 
@@ -25534,7 +25054,7 @@ id2zh | 料件後端損傷 | Barang rusak dari belakang" style="width:100%;paddi
       <select id="aip-gemini-default" style="width:100%;padding:8px;border-radius:6px;border:1px solid #2a2a3e;background:#1a1a2e;color:#fff;font-size:12px">
         <option value="gemini-3.1-flash-lite">🟢 3.1 Flash-Lite（最省 $0.25/$1.50）</option>
         <option value="gemini-3-flash">🟡 3 Flash</option>
-        <option value="gemini-2.5-flash">🟢 2.5 Flash（穩定 CP）</option>
+        <option value="gemini-3.5-flash-lite">🟢 3.5 Flash-Lite（$0.30/$2.50）</option>
       </select>
     </div>
     <div style="flex:1">
@@ -25542,7 +25062,7 @@ id2zh | 料件後端損傷 | Barang rusak dari belakang" style="width:100%;paddi
       <select id="aip-gemini-upgrade" style="width:100%;padding:8px;border-radius:6px;border:1px solid #2a2a3e;background:#1a1a2e;color:#fff;font-size:12px">
         <option value="gemini-3.1-flash-lite">🟢 3.1 Flash-Lite</option>
         <option value="gemini-3-flash">🟡 3 Flash</option>
-        <option value="gemini-2.5-flash" selected>🟢 2.5 Flash</option>
+        <option value="gemini-3.5-flash-lite" selected>🟢 3.5 Flash-Lite</option>
       </select>
     </div>
   </div>
@@ -25587,7 +25107,7 @@ id2zh | 料件後端損傷 | Barang rusak dari belakang" style="width:100%;paddi
         <div style="font-size:11px;color:#8a8a9a;margin-bottom:4px">短訊息(便宜)</div>
         <select id="aip-claude-default" style="width:100%;padding:8px;border-radius:6px;border:1px solid #2a2a3e;background:#1a1a2e;color:#fff;font-size:12px">
           <option value="claude-haiku-5-5">🟢 Haiku 5.5($0.10/$0.50，最快)</option>
-          <option value="claude-sonnet-5-5">⭐ Sonnet 5.5($2/$10，速度/智慧平衡)</option>
+          <option value="claude-sonnet-5-6">⭐ Sonnet 5.6($2/$10，速度/智慧平衡)</option>
           <option value="claude-opus-5-5">🔴 Opus 5.5($4/$20)</option>
           <option value="claude-opus-4-7">🔴 Opus 4.7($5/$25)</option>
         </select>
@@ -25596,7 +25116,7 @@ id2zh | 料件後端損傷 | Barang rusak dari belakang" style="width:100%;paddi
         <div style="font-size:11px;color:#8a8a9a;margin-bottom:4px">長訊息(升級)</div>
         <select id="aip-claude-upgrade" style="width:100%;padding:8px;border-radius:6px;border:1px solid #2a2a3e;background:#1a1a2e;color:#fff;font-size:12px">
           <option value="claude-haiku-5-5">🟢 Haiku 5.5</option>
-          <option value="claude-sonnet-5-5" selected>⭐ Sonnet 5.5</option>
+          <option value="claude-sonnet-5-6" selected>⭐ Sonnet 5.6</option>
           <option value="claude-opus-5-5">🔴 Opus 5.5</option>
           <option value="claude-opus-4-7">🔴 Opus 4.7</option>
         </select>
@@ -25613,7 +25133,7 @@ id2zh | 料件後端損傷 | Barang rusak dari belakang" style="width:100%;paddi
   <div id="aip-claude-single-model" style="display:none">
     <select id="aip-anthropic-model" style="width:100%;padding:10px;border-radius:6px;border:1px solid #2a2a3e;background:#1a1a2e;color:#fff;font-size:13px;margin-bottom:8px">
       <option value="claude-haiku-5-5">🟢 Claude Haiku 5.5(便宜快速,$0.10/$0.50 per M)</option>
-      <option value="claude-sonnet-5-5">⭐ Claude Sonnet 5.5(速度/智慧平衡,$2/$10 per M)</option>
+      <option value="claude-sonnet-5-6">⭐ Claude Sonnet 5.6(速度/智慧平衡,$2/$10 per M)</option>
       <option value="claude-opus-5-5">Claude Opus 5.5($4/$20 per M)</option>
       <option value="claude-opus-4-7">🔴 Claude Opus 4.7(最強最貴,$5/$25 per M)</option>
     </select>
@@ -25621,7 +25141,7 @@ id2zh | 料件後端損傷 | Barang rusak dari belakang" style="width:100%;paddi
   </div>
 
   <div style="margin-top:10px;font-size:11px;color:#888;line-height:1.6">
-    ✅ <strong style="color:#10b981">省錢策略</strong>:短句走 Haiku 5.5（$0.10/$0.50），有操作風險的短句自動提高 effort；只有長公告才升 Sonnet 5.5。<br>
+    ✅ <strong style="color:#10b981">省錢策略</strong>:短句走 Haiku 5.5（$0.10/$0.50），有操作風險的短句自動提高 effort；只有困難句和長公告才升 Sonnet 5.6。<br>
     🟢 Haiku 5.5:推薦，最快、支援自適應思考；不接受 temperature/prefill，程式已自動處理。<br>
     ⭐ Sonnet 5.5:長公告用；即時翻譯用 low effort。<br>
     🔴 Opus 4.7:過度殺雞用牛刀,不推薦工廠翻譯場景。
@@ -25818,12 +25338,13 @@ id2zh | 料件後端損傷 | Barang rusak dari belakang" style="width:100%;paddi
     <tbody>
       <tr><td style="padding:5px">GPT-4.1-mini</td><td style="text-align:right">$0.40</td><td style="text-align:right">$1.60</td></tr>
       <tr style="border-top:1px solid #2a2a3e"><td style="padding:5px;color:#d4a437">Claude Haiku 5.5</td><td style="text-align:right">$0.10</td><td style="text-align:right">$0.50</td></tr>
-      <tr><td style="padding:5px;color:#d4a437">Claude Sonnet 5.5</td><td style="text-align:right">$2.00</td><td style="text-align:right">$10.00</td></tr>
+      <tr><td style="padding:5px;color:#d4a437">Claude Sonnet 5.6</td><td style="text-align:right">$2.00</td><td style="text-align:right">$10.00</td></tr>
       <tr><td style="padding:5px">GPT-6 Luna</td><td style="text-align:right">$0.10</td><td style="text-align:right">$0.50</td></tr>
-      <tr><td style="padding:5px">GPT-6.1 Sol</td><td style="text-align:right">$2.00</td><td style="text-align:right">$10.00</td></tr>
+      <tr><td style="padding:5px">GPT-6.1 Terra</td><td style="text-align:right">$1.00</td><td style="text-align:right">$5.00</td></tr>
+      <tr><td style="padding:5px">GPT-6.2 Sol</td><td style="text-align:right">$2.00</td><td style="text-align:right">$10.00</td></tr>
     </tbody>
   </table>
-  <div style="margin-top:8px;font-size:10px;color:#666;line-height:1.5">Anthropic 比 OpenAI 同級貴 2-3x。建議:Anthropic credits 用完就切回 OpenAI。</div>
+  <div style="margin-top:8px;font-size:10px;color:#666;line-height:1.5">同級模型兩家價格相同（Haiku 5.5＝Luna，Sonnet 5.6＝Sol）。</div>
 </div>
 
 <!-- v3.9.39 Phase G: 業界全面技術儀表板 -->
@@ -25947,16 +25468,6 @@ id2zh | 料件後端損傷 | Barang rusak dari belakang" style="width:100%;paddi
       <button onclick="maintDedup()" style="padding:6px 12px;background:#444;color:#fff;border:none;border-radius:6px;font-size:11px;cursor:pointer;margin-right:6px">🔁 去重</button>
       <button onclick="maintPrune()" style="padding:6px 12px;background:#444;color:#fff;border:none;border-radius:6px;font-size:11px;cursor:pointer;margin-right:6px">✂️ Prune 舊條目</button>
       <button onclick="maintDecay()" style="padding:6px 12px;background:#444;color:#fff;border:none;border-radius:6px;font-size:11px;cursor:pointer">📉 Quality decay</button>
-    </div>
-  </details>
-  
-  <!-- v3.9.41.3 Phase N: In-context Learning -->
-  <details style="margin-bottom:8px;background:#0f0f1e;border-radius:8px;border:1px solid #2a2a3e">
-    <summary style="padding:10px;cursor:pointer;font-size:13px;color:#facc15;font-weight:600">🎯 Phase N: In-context Learning(動態 few-shot)</summary>
-    <div id="dash-icl" style="padding:10px;font-size:11px;color:#aaa;font-family:monospace">—</div>
-    <div style="padding:10px;border-top:1px solid #2a2a3e">
-      <button onclick="iclSetConfig()" style="padding:6px 12px;background:#444;color:#fff;border:none;border-radius:6px;font-size:11px;cursor:pointer">⚙️ 配置</button>
-      <span style="margin-left:8px;color:#666;font-size:10px">用 TM top-K 變 few-shot,大幅提升一致性</span>
     </div>
   </details>
   
@@ -26131,32 +25642,21 @@ id2zh | 料件後端損傷 | Barang rusak dari belakang" style="width:100%;paddi
 <div style="flex:1">
 <div style="font-size:12px;color:#8a8a9a;margin-bottom:4px">預設模型（短訊息）</div>
 <select id="modelDefault" onchange="onModelChange()" style="width:100%;padding:6px;border-radius:6px;border:1px solid #3a3a4e;background:#0d0d1a;color:#e0e0e0;font-size:12px">
-<option value="gpt-6-luna">⭐ gpt-6-luna（$0.10 / $0.50，即時翻譯）</option>
-<option value="gpt-6.1-sol">gpt-6.1-sol（$2 / $10，品質平衡）</option>
-<option value="gpt-5.6-luna">gpt-5.6-luna（$0.20 / $1.20，相容）</option>
-<option value="gpt-5.6-terra">gpt-5.6-terra（$2 / $12，相容）</option>
-<option value="gpt-5.6-sol">gpt-5.6-sol（$4 / $20，相容）</option>
-<option value="gpt-5.4-mini">gpt-5.4-mini（$0.75 / $4.50，相容）</option>
-<option value="gpt-4.1-mini">gpt-4.1-mini（$0.40 / $1.60，穩定）</option>
-<option value="gpt-5.4-nano">gpt-5.4-nano（$0.20 / $1.25，最省）</option>
-<option value="gpt-4.1">gpt-4.1（$2.00 / $8.00）</option>
-<option value="gpt-5.4">gpt-5.4（$2.50 / $15.00）</option>
-<option value="gpt-5.5">gpt-5.5（$5.00 / $30.00，最高品質）</option>
+<option value="gpt-6-luna">GPT-6 Luna（$0.10/$0.50，最快）</option>
+<option value="gpt-6.1-terra">GPT-6.1 Terra（$1/$5，困難句）</option>
+<option value="gpt-6.2-sol">GPT-6.2 Sol（$2/$10，長公告）</option>
+<option value="gpt-4.1-mini">GPT-4.1 mini（$0.40/$1.60）</option>
+<option value="gpt-4.1">GPT-4.1（$2/$8）</option>
 </select>
 </div>
 <div style="flex:1">
 <div style="font-size:12px;color:#8a8a9a;margin-bottom:4px">升級模型（長訊息）</div>
 <select id="modelUpgrade" onchange="onModelChange()" style="width:100%;padding:6px;border-radius:6px;border:1px solid #3a3a4e;background:#0d0d1a;color:#e0e0e0;font-size:12px">
-<option value="gpt-6.1-sol">⭐ gpt-6.1-sol（$2 / $10，推薦長文）</option>
-<option value="gpt-6-luna">gpt-6-luna（$0.10 / $0.50）</option>
-<option value="gpt-5.6-terra">gpt-5.6-terra（$2 / $12，相容）</option>
-<option value="gpt-5.6-sol">gpt-5.6-sol（$4 / $20，相容）</option>
-<option value="gpt-5.6-luna">gpt-5.6-luna（$0.20 / $1.20，相容）</option>
-<option value="gpt-5.4">gpt-5.4（$2.50 / $15.00，相容）</option>
-<option value="gpt-5.4-mini">gpt-5.4-mini（$0.75 / $4.50）</option>
-<option value="gpt-4.1">gpt-4.1（$2.00 / $8.00，穩定）</option>
-<option value="gpt-4.1-mini">gpt-4.1-mini（$0.40 / $1.60）</option>
-<option value="gpt-5.5">gpt-5.5（$5.00 / $30.00，最高品質）</option>
+<option value="gpt-6.2-sol">GPT-6.2 Sol（$2/$10，長公告）</option>
+<option value="gpt-6.1-terra">GPT-6.1 Terra（$1/$5，困難句）</option>
+<option value="gpt-6-luna">GPT-6 Luna（$0.10/$0.50，最快）</option>
+<option value="gpt-4.1">GPT-4.1（$2/$8）</option>
+<option value="gpt-4.1-mini">GPT-4.1 mini（$0.40/$1.60）</option>
 </select>
 </div>
 </div>
@@ -26172,17 +25672,16 @@ id2zh | 料件後端損傷 | Barang rusak dari belakang" style="width:100%;paddi
     <label class="toggle" style="transform:scale(0.8)"><input type="checkbox" id="openai24hCache" onchange="saveOpenAI24hCache(this.checked)"><span class="slider"></span></label>
   </div>
   <div style="font-size:10px;color:#666;margin-top:6px;line-height:1.4">
-    GPT-5.6 使用新版 Prompt Cache（最低 30 分鐘，並使用穩定 cache key），不會傳送已棄用的 24h 欄位。<br>
-    GPT-5.5／5.4／5.2／5.1／GPT-4.1 等相容模型才會套用此開關。
+    GPT-6 系列自動使用 12 小時快取，與此開關無關。<br>
+    只有 GPT-4.1 等舊模型才會套用此開關。
   </div>
 </div>
 <div style="font-size:11px;color:#666;margin-top:6px;padding:6px 8px;background:#0d0d1a;border-radius:6px;border:1px solid #2a2a3e;line-height:1.6">
-<b>📋 OpenAI 翻譯模型指引（2026-07-12）</b><br>
-🔹 <b>gpt-5.6-luna</b>— 即時、高量翻譯預設，速度與成本優先。<br>
-🔹 <b>gpt-5.6-terra</b>— 長公告、被動句、圖片與複雜工廠語境。<br>
-🔹 <b>gpt-5.6-sol</b>— 關鍵內容最高品質選項，成本最高。<br>
-🔹 <b>gpt-4.1-mini / 5.4 系列</b>— 保留作相容與成本選項。<br>
-<b>GPT-6 / 5.4 / 5.5 / 5.6</b> 翻譯會自動使用 <code>reasoning_effort=none</code>，避免不必要延遲與推理費用。<br>
+<b>翻譯用哪個模型由系統逐句決定（2026-12-26）</b><br>
+<b>GPT-6 Luna</b>：一般句，走快速通道。<br>
+<b>GPT-6.1 Terra</b>：困難句，例如有條件、反問、省略主詞、廠內多義字。<br>
+<b>GPT-6.2 Sol</b>：長公告。<br>
+廠內手冊會在 OpenAI 端快取 12 小時，重複的部分只收 5～10% 費用。<br>
 價格格式：每百萬 input/output token（USD）。
 </div>
 
@@ -26190,20 +25689,16 @@ id2zh | 料件後端損傷 | Barang rusak dari belakang" style="width:100%;paddi
 <div style="font-weight:600;margin-bottom:6px">📷 照片分析模型（Vision / OCR）</div>
 <div class="card-sub" style="margin-bottom:8px">處理工單照片、班表、文字截圖。失敗由 OpenAI、Gemini、Claude 視覺能力自動接力。</div>
 <select id="visionModel" style="width:100%;padding:6px;border-radius:6px;border:1px solid #3a3a4e;background:#0d0d1a;color:#e0e0e0;font-size:12px;margin-bottom:8px">
-<option value="gpt-5.6-terra">⭐ gpt-5.6-terra（推薦 OCR / 複雜圖片）</option>
-<option value="gpt-5.6-luna">gpt-5.6-luna（快速圖片翻譯）</option>
-<option value="gpt-5.6-sol">gpt-5.6-sol（最高品質）</option>
-<option value="gpt-5.4-mini">gpt-5.4-mini（相容）</option>
-<option value="gpt-4.1-mini">gpt-4.1-mini（穩定、成本較低）</option>
-<option value="gpt-5.4-nano">gpt-5.4-nano（最省，細字辨識較弱）</option>
-<option value="gpt-4.1">gpt-4.1（非推理高品質）</option>
-<option value="gpt-5.4">gpt-5.4（複雜圖片）</option>
-<option value="gpt-5.5">gpt-5.5（最高品質、最貴）</option>
+<option value="gpt-6.2-sol">GPT-6.2 Sol（$2/$10，工單細字最準）</option>
+<option value="gpt-6.1-terra">GPT-6.1 Terra（$1/$5，一般照片）</option>
+<option value="gpt-6-luna">GPT-6 Luna（$0.10/$0.50，最快）</option>
+<option value="gpt-4.1-mini">GPT-4.1 mini（$0.40/$1.60）</option>
+<option value="gpt-4.1">GPT-4.1（$2/$8）</option>
 </select>
 <button class="btn btn-primary btn-sm" onclick="saveVisionModel()">儲存照片模型</button>
 <div id="visionSaveResult" style="font-size:12px;color:#8a8a9a;margin-top:4px"></div>
 <div style="font-size:11px;color:#666;margin-top:6px;padding:6px 8px;background:#0d0d1a;border-radius:6px;border:1px solid #2a2a3e;line-height:1.6">
-⭐ <b>gpt-5.6-terra</b> 是目前預設 OCR 模型，支援文字與圖片輸入。<br>
+<b>gpt-6.2-sol</b> 是目前預設的照片模型。<br>
 🟢 <b>gpt-4.1-mini</b> 作為穩定備援，避免 reasoning 模型參數不相容。<br>
 Vision call 會依模型能力自動切換 <code>max_completion_tokens</code> / <code>max_tokens</code>，並過濾不支援參數。
 </div>
@@ -26213,7 +25708,7 @@ Vision call 會依模型能力自動切換 <code>max_completion_tokens</code> / 
 
 <div class="card" style="margin-top:12px">
 <div style="font-weight:700;font-size:15px;margin-bottom:10px">🎯 翻譯品質進階設定（v3.2-0426e）</div>
-<div style="font-size:12px;color:#8a8a9a;margin-bottom:10px">控制翻譯穩定度、雙重檢查、Few-shot 格式</div>
+<div style="font-size:12px;color:#8a8a9a;margin-bottom:10px">控制翻譯穩定度與雙重檢查</div>
 
 <div style="margin-bottom:12px">
 <label style="font-size:13px;color:#e0e0e0;display:block;margin-bottom:4px">🌡️ Temperature（隨機度，0=最穩定）</label>
@@ -26245,14 +25740,6 @@ Vision call 會依模型能力自動切換 <code>max_completion_tokens</code> / 
 <textarea id="dcKw" rows="2" style="width:100%;padding:6px;border-radius:6px;border:1px solid #3a3a4e;background:#0d0d1a;color:#e0e0e0;font-size:12px"></textarea>
 </div>
 
-<div style="margin-bottom:12px">
-<label style="font-size:13px;color:#e0e0e0;display:block;margin-bottom:4px">📚 Few-shot 範例格式</label>
-<select id="fsMode" style="width:100%;padding:6px;border-radius:6px;border:1px solid #3a3a4e;background:#0d0d1a;color:#e0e0e0;font-size:13px">
-<option value="messages">messages 模式（OpenAI 標準，較好）</option>
-<option value="system_prompt">system_prompt 模式（舊版）</option>
-</select>
-</div>
-
 <button class="btn btn-primary btn-sm" onclick="saveAdvancedSettings()">儲存進階設定</button>
 <div id="advSaveResult" style="font-size:12px;color:#8a8a9a;margin-top:4px"></div>
 </div>
@@ -26279,7 +25766,7 @@ Vision call 會依模型能力自動切換 <code>max_completion_tokens</code> / 
 </label>
 
 <label style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
-<input id="smeta" type="checkbox" checked onchange="saveOfficialFeatures()"> 傳 metadata（group_id, 語言對）給 OpenAI 後台
+<input id="smeta" type="checkbox" onchange="saveOfficialFeatures()"> 傳 metadata（群組、語言）給 OpenAI 後台；開啟後 OpenAI 會留存訊息內容
 </label>
 </div>
 
@@ -26744,15 +26231,6 @@ async function dashLoadStats(){
       'older_than_365d: '+(maint.older_than_365d||0)+' | avg_quality: '+(maint.avg_quality_score==null?'—':maint.avg_quality_score)+'<br>'+
       'dedup_runs: '+(mstats.dedup_runs||0)+' (removed '+(mstats.dedup_removed||0)+') | prune_runs: '+(mstats.prune_runs||0)+' (removed '+(mstats.prune_removed||0)+') | decay_runs: '+(mstats.decay_runs||0);
     
-    // v3.9.41.3 Phase N: In-context Learning
-    const icl = ph.N_icl || {};
-    const dashIcl = document.getElementById('dash-icl');
-    if(dashIcl) dashIcl.innerHTML =
-      'enabled: '+(icl.enabled?'✓':'✗')+' | max_examples: '+(icl.max_examples||0)+' | min_score: '+(icl.min_score||0)+'<br>'+
-      'icl_applied: '+(icl.icl_applied||0)+' (累積觸發次數)<br>'+
-      'avg_examples_per_call: '+(icl.avg_examples_per_call||0)+'<br>'+
-      'examples_total: '+(icl.examples_total||0);
-    
     // v3.9.41.3 Phase O: Language Detection
     const ld = ph.O_language_detection || {};
     const byLang = ld.by_language || {};
@@ -26773,23 +26251,6 @@ async function dashLoadStats(){
   } catch(e) {
     dashSummary.textContent = '✗ ' + e.message;
   }
-}
-
-async function iclSetConfig(){
-  const enabled = confirm('啟用 In-context Learning?(取消 = 停用)');
-  const max_examples = prompt('最多 few-shot 範例數(1-20,預設 5):', '5');
-  if(max_examples === null) return;
-  const min_score = prompt('最低分入選 few-shot(50-95,預設 75):', '75');
-  if(min_score === null) return;
-  try {
-    const r = await fetch('/api/admin/icl/config', {
-      method:'POST', headers:adminHeaders(true),
-      body: JSON.stringify({enabled:enabled, max_examples:parseInt(max_examples), min_score:parseInt(min_score)})
-    });
-    const data = await r.json();
-    alert(data.ok ? '已更新: '+JSON.stringify(data.config) : '✗ '+(data.error||''));
-    dashLoadStats();
-  } catch(err) { alert('✗ '+err.message); }
 }
 
 async function ldTestDetect(){
@@ -26869,7 +26330,7 @@ async function batchListJobs(){
 
 async function batchSetConfig(){
   const enabled = confirm('啟用 Batch API?(取消 = 停用)');
-  const openai_model = prompt('OpenAI batch 用的模型(預設 gpt-5.6-luna):', 'gpt-5.6-luna');
+  const openai_model = prompt('OpenAI batch 用的模型(預設 gpt-6-luna):', 'gpt-6-luna');
   if(openai_model === null) return;
   const anthropic_model = prompt('Anthropic batch 用的模型(預設 claude-haiku-4-5-20251001):', 'claude-haiku-5-5');
   if(anthropic_model === null) return;
@@ -27083,7 +26544,7 @@ async function nmtSetConfig(){
 
 async function qeSetConfig(){
   const enabled = confirm('啟用 Quality Estimation?(取消 = 停用)');
-  const openai_model = prompt('OpenAI provider 時用的 QE 模型(預設 gpt-5.6-luna):', 'gpt-5.6-luna');
+  const openai_model = prompt('OpenAI provider 時用的 QE 模型(預設 gpt-6-luna):', 'gpt-6-luna');
   if(openai_model === null) return;
   const anthropic_model = prompt('Anthropic provider 時用的 QE 模型(預設 claude-haiku-4-5-20251001):', 'claude-haiku-5-5');
   if(anthropic_model === null) return;
@@ -27102,9 +26563,9 @@ async function qeSetConfig(){
 
 async function apeSetConfig(){
   const enabled = confirm('啟用 Auto Post-Editing?(取消 = 停用)');
-  const openai_model = prompt('OpenAI provider 時用的 APE 模型(預設 gpt-5.6-terra):', 'gpt-5.6-terra');
+  const openai_model = prompt('OpenAI provider 時用的 APE 模型(預設 gpt-6.1-terra):', 'gpt-6.1-terra');
   if(openai_model === null) return;
-  const anthropic_model = prompt('Anthropic provider 時用的 APE 模型(預設 claude-sonnet-5):', 'claude-sonnet-5-5');
+  const anthropic_model = prompt('Anthropic provider 時用的 APE 模型(預設 claude-sonnet-5):', 'claude-sonnet-5-6');
   if(anthropic_model === null) return;
   const trigger = prompt('觸發門檻(QE 分數 < 此值才 APE,預設 70):', '70');
   if(trigger === null) return;
@@ -27181,8 +26642,8 @@ async function aipLoadStatus(){
     // v3.25: OpenAI 頁填值 + 首次載入自動開「目前主力」的分頁
     try{
       if(data.openai_models){
-        var _e1=document.getElementById('aip-oai-default'); if(_e1) _e1.value = data.openai_models.default || 'gpt-5.6-luna';
-        var _e2=document.getElementById('aip-oai-upgrade'); if(_e2) _e2.value = data.openai_models.upgrade || 'gpt-5.6-terra';
+        var _e1=document.getElementById('aip-oai-default'); if(_e1) _e1.value = data.openai_models.default || 'gpt-6-luna';
+        var _e2=document.getElementById('aip-oai-upgrade'); if(_e2) _e2.value = data.openai_models.upgrade || 'gpt-6.2-sol';
       }
       var _fx=document.getElementById('aip-oai-flex');
       if(_fx) _fx.checked = !(cfg.openai_features && cfg.openai_features.flex_background === false);
@@ -27273,7 +26734,7 @@ async function aipLoadStatus(){
         if (document.getElementById('aip-claude-default'))
           document.getElementById('aip-claude-default').value = fd.claude_model_default || 'claude-haiku-5-5';
         if (document.getElementById('aip-claude-upgrade'))
-          document.getElementById('aip-claude-upgrade').value = fd.claude_model_upgrade || 'claude-sonnet-5-5';
+          document.getElementById('aip-claude-upgrade').value = fd.claude_model_upgrade || 'claude-sonnet-5-6';
         if (document.getElementById('aip-shared-threshold'))
           document.getElementById('aip-shared-threshold').textContent = (fd.model_threshold || 0);
       }
@@ -27628,8 +27089,7 @@ async function aipUpdateAnthropicModel(){
     const mapping = (cur.config && cur.config.model_mapping) || {};
     // 把 LINE bot 內所有 OpenAI 模型(主翻譯 + OCR + 修補 + 輔助等)全部映射到新模型
     const ALL_OPENAI_MODELS = [
-      'gpt-5.6-luna', 'gpt-5.6-terra', 'gpt-5.6-sol', 'gpt-5.4-mini', 'gpt-4.1-mini', 'gpt-5.4-nano',
-      'gpt-4.1', 'gpt-5.4', 'gpt-5.5'
+      'gpt-6-luna', 'gpt-6.1-terra', 'gpt-6.2-sol', 'gpt-4.1-mini', 'gpt-4.1'
     ];
     for (const m of ALL_OPENAI_MODELS) {
       mapping[m] = newModel;
@@ -27948,21 +27408,20 @@ function toggleConvCtx(idx){
 
 // v3.10: 🎨 視覺升級 picker
 var FLEX_V2_DEFS=[
-  {k:'emphasis',  n:'原文淡化 / 譯文加粗',     desc:'譯文用大白字突出,給工人看',          d:true},
-  {k:'header',    n:'雙色 Header (旗幟)',      desc:'卡片頂部國旗色帶',                    d:true},
-  {k:'quote',     n:'Quote 引用視覺化',         desc:'回覆訊息用左邊框',                    d:true},
-  {k:'multilang', n:'多語廣播獨立 box',         desc:'多語翻譯各放各 box,不擠在一起',      d:true},
-  {k:'carousel',  n:'Carousel (3+ 語滑動)',     desc:'多語時改成左右滑卡,每張一語言',      d:false},
-  {k:'hero',      n:'Hero Image (圖片翻譯)',    desc:'拍工單時附原圖縮圖',                  d:false},
-  {k:'span',      n:'Span 高亮 (數字/時間)',    desc:'譯文內數字/時間用色塊強調',          d:false},
-  {k:'dynsize',   n:'動態 size',                desc:'長短訊息自動用不同尺寸',              d:true}
+  {k:'emphasis',  n:'譯文放大',                 desc:'譯文大字在上，原文小字在下',            d:true},
+  {k:'span',      n:'重點標色',                 desc:'時間、數量、機台編號用同一個顏色標出',  d:true},
+  {k:'header',    n:'語言色帶',                 desc:'卡片頂端顯示原文到譯文的語言顏色',      d:true},
+  {k:'quote',     n:'引用框',                   desc:'回覆訊息時，被回覆的那句放在淡色框內',  d:true},
+  {k:'multilang', n:'多語分區',                 desc:'每種語言各一區，不擠在一起',            d:true},
+  {k:'carousel',  n:'多語左右滑',               desc:'3 種語言以上時，每張卡一種語言',        d:false},
+  {k:'dynsize',   n:'卡片大小自動',             desc:'短句用小卡，長文用寬卡',                d:true}
 ];
 
 function buildFlexV2Picker(g, idx){
   if(!g._flexV2Open) return '';
   var v2=g.flex_v2||{};
   var h='<div style="margin:6px 0 10px;padding:12px;background:rgba(251,191,36,.06);border-radius:8px;border:1px solid rgba(251,191,36,.25)">';
-  h+='<div style="font-size:12px;color:#fbbf24;margin-bottom:8px;font-weight:600">🎨 視覺升級開關 (8 項,可個別開關)</div>';
+  h+='<div style="font-size:12px;color:#fbbf24;margin-bottom:8px;font-weight:600">🎨 翻譯卡片外觀</div>';
   for(var k=0;k<FLEX_V2_DEFS.length;k++){
     var def=FLEX_V2_DEFS[k];
     // 後端沒回該 key (undefined) 時用 client side default,確保 UI 跟後端 _V2_DEFAULTS 一致
@@ -27975,7 +27434,7 @@ function buildFlexV2Picker(g, idx){
        '<span class="feat-badge '+(on?'on':'off')+'" style="cursor:pointer;min-width:36px;text-align:center" onclick="toggleFlexV2Key('+idx+',&apos;'+def.k+'&apos;)">'+(on?'ON':'OFF')+'</span>'+
        '</div>';
   }
-  h+='<div style="font-size:11px;color:#666;margin-top:8px">💡 設定立即生效。卡片總開關「Flex」要 ON 才會套用這些升級。</div>';
+  h+='<div style="font-size:11px;color:#666;margin-top:8px">設定立即生效。上方「Flex 翻譯卡片」開啟後才會用卡片顯示。</div>';
   h+='</div>';
   return h;
 }
@@ -29513,10 +28972,10 @@ async function _loadFeatures(gid){
   document.getElementById('toneCustom').value=d.translation_tone_custom||'';
   // Model settings (global only, not per-group)
   if(!gid){
-    document.getElementById('modelDefault').value=d.model_default||'gpt-5.6-luna';
-    document.getElementById('modelUpgrade').value=d.model_upgrade||'gpt-5.6-terra';
+    document.getElementById('modelDefault').value=d.model_default||'gpt-6-luna';
+    document.getElementById('modelUpgrade').value=d.model_upgrade||'gpt-6.2-sol';
     // v3.9: vision (照片分析) model
-    if(document.getElementById('visionModel')) document.getElementById('visionModel').value=d.vision_model||'gpt-5.6-terra';
+    if(document.getElementById('visionModel')) document.getElementById('visionModel').value=d.vision_model||'gpt-6.2-sol';
     // v3.2-0426d Batch B: load advanced settings
     if(document.getElementById('ttemp')) document.getElementById('ttemp').value=(d.translation_temperature!==undefined?d.translation_temperature:0);
     if(document.getElementById('ttopp')) document.getElementById('ttopp').value=(d.translation_top_p!==undefined?d.translation_top_p:1.0);
@@ -29524,7 +28983,6 @@ async function _loadFeatures(gid){
     if(document.getElementById('dcMode')) document.getElementById('dcMode').value=d.double_check_mode||'smart';
     if(document.getElementById('dcThr')) document.getElementById('dcThr').value=(d.double_check_threshold!==undefined?d.double_check_threshold:0.55);
     if(document.getElementById('dcKw')) document.getElementById('dcKw').value=d.double_check_keywords||'';
-    if(document.getElementById('fsMode')) document.getElementById('fsMode').value=d.fewshot_mode||'messages';
     // v3.4 ID→ZH 強化開關
     if(document.getElementById('idZhCoD')) document.getElementById('idZhCoD').checked=d.id_zh_cod_enabled!==false;
     if(document.getElementById('idZhCoT')) document.getElementById('idZhCoT').checked=d.id_zh_cot_enabled!==false;
@@ -29549,7 +29007,7 @@ async function _loadFeatures(gid){
     if(document.getElementById('ssEn')) document.getElementById('ssEn').checked=d.stop_sequences_enabled!==false;
     if(document.getElementById('reEf')) document.getElementById('reEf').value=d.reasoning_effort||'medium';
     if(document.getElementById('suid')) document.getElementById('suid').checked=d.send_user_id_to_openai!==false;
-    if(document.getElementById('smeta')) document.getElementById('smeta').checked=d.send_metadata_to_openai!==false;
+    if(document.getElementById('smeta')) document.getElementById('smeta').checked=d.send_metadata_to_openai===true;
     if(typeof loadTransLog==='function') setTimeout(function(){loadTransLog('all')},500);
     document.getElementById('modelThreshold').value=d.model_threshold||0;
     // v3.9.33: Claude 雙模型 + autoswitch 載入
@@ -29561,7 +29019,7 @@ async function _loadFeatures(gid){
     if(document.getElementById('aip-claude-default'))
       document.getElementById('aip-claude-default').value=d.claude_model_default||'claude-haiku-5-5';
     if(document.getElementById('aip-claude-upgrade'))
-      document.getElementById('aip-claude-upgrade').value=d.claude_model_upgrade||'claude-sonnet-5-5';
+      document.getElementById('aip-claude-upgrade').value=d.claude_model_upgrade||'claude-sonnet-5-6';
     if(document.getElementById('aip-shared-threshold'))
       document.getElementById('aip-shared-threshold').textContent=(d.model_threshold||0);
     // v3.9.35: OpenAI 24h cache toggle
@@ -29858,8 +29316,7 @@ function saveAdvancedSettings(){
     translation_seed: parseInt(document.getElementById('tseed').value)||0,
     double_check_mode: document.getElementById('dcMode').value,
     double_check_threshold: parseFloat(document.getElementById('dcThr').value)||0.55,
-    double_check_keywords: document.getElementById('dcKw').value,
-    fewshot_mode: document.getElementById('fsMode').value
+    double_check_keywords: document.getElementById('dcKw').value
   };
   api('/features','POST',body).then(function(d){
     if(d){
@@ -30722,6 +30179,7 @@ def _do_save_impl():
             "group_expressive_visual_style_settings": group_expressive_visual_style_settings,
             "group_expressive_emoji_settings": group_expressive_emoji_settings,
             EMOJI_POLICY_MARKER: True,
+            OPENAI_STORAGE_MARKER: True,
             "group_expressive_images_settings": group_expressive_images_settings,
             "group_expressive_short_image_settings": group_expressive_short_image_settings,
             "group_expressive_short_max_chars_settings": group_expressive_short_max_chars_settings,
@@ -30753,7 +30211,6 @@ def _do_save_impl():
             "double_check_mode": double_check_mode,
             "double_check_threshold": double_check_threshold,
             "double_check_keywords": double_check_keywords,
-            "fewshot_mode": fewshot_mode,
             "logprobs_enabled": logprobs_enabled,
             "confidence_threshold": confidence_threshold,
             "structured_output_enabled": structured_output_enabled,
@@ -30892,7 +30349,7 @@ def load_settings():
     global group_camera_roll_qr_settings, group_location_qr_settings
     global mark_read_enabled, retry_key_enabled, camera_qr_enabled, clipboard_qr_enabled
     global camera_roll_qr_enabled, location_qr_enabled
-    global translation_tone, translation_tone_custom, translation_temperature, translation_top_p, translation_seed, double_check_mode, double_check_threshold, double_check_keywords, fewshot_mode, logprobs_enabled, confidence_threshold, structured_output_enabled, prompt_caching_enabled, translation_logging_enabled, ab_test_enabled, stop_sequences_enabled, forbidden_words_zh, forbidden_words_id, reasoning_effort, send_user_id_to_openai, send_metadata_to_openai
+    global translation_tone, translation_tone_custom, translation_temperature, translation_top_p, translation_seed, double_check_mode, double_check_threshold, double_check_keywords, logprobs_enabled, confidence_threshold, structured_output_enabled, prompt_caching_enabled, translation_logging_enabled, ab_test_enabled, stop_sequences_enabled, forbidden_words_zh, forbidden_words_id, reasoning_effort, send_user_id_to_openai, send_metadata_to_openai
     global id_zh_cot_enabled, id_zh_cod_enabled, id_zh_pivot_enabled, id_zh_pivot_threshold, id_zh_double_translation
     global id_preprocessing_enabled, id_preprocessing_nano, multi_path_backtrans_enabled, multi_path_min_chars, quality_metrics_enabled
     global preserve_paragraphs_enabled, paragraph_split_translate, paragraph_split_threshold
@@ -31080,10 +30537,6 @@ def load_settings():
             except: pass
         if "double_check_keywords" in data:
             double_check_keywords = str(data["double_check_keywords"])
-        if "fewshot_mode" in data:
-            v = str(data["fewshot_mode"])
-            if v in ("system_prompt", "messages"):
-                fewshot_mode = v
         if "logprobs_enabled" in data:
             logprobs_enabled = bool(data["logprobs_enabled"])
         if "confidence_threshold" in data:
@@ -31141,8 +30594,9 @@ def load_settings():
                 reasoning_effort = v
         if "send_user_id_to_openai" in data:
             send_user_id_to_openai = bool(data["send_user_id_to_openai"])
-        if "send_metadata_to_openai" in data:
-            send_metadata_to_openai = bool(data["send_metadata_to_openai"])
+        # Saved files written before the marker hold the old default, not a choice.
+        send_metadata_to_openai = bool(
+            data.get(OPENAI_STORAGE_MARKER) and data.get("send_metadata_to_openai"))
         if "translation_tone_custom" in data:
             translation_tone_custom = data["translation_tone_custom"]
         if "translation_temperature" in data:
@@ -31163,10 +30617,6 @@ def load_settings():
             except: pass
         if "double_check_keywords" in data:
             double_check_keywords = str(data["double_check_keywords"])
-        if "fewshot_mode" in data:
-            v = str(data["fewshot_mode"])
-            if v in ("system_prompt", "messages"):
-                fewshot_mode = v
         if "logprobs_enabled" in data:
             logprobs_enabled = bool(data["logprobs_enabled"])
         if "confidence_threshold" in data:
@@ -31220,8 +30670,6 @@ def load_settings():
                 reasoning_effort = v
         if "send_user_id_to_openai" in data:
             send_user_id_to_openai = bool(data["send_user_id_to_openai"])
-        if "send_metadata_to_openai" in data:
-            send_metadata_to_openai = bool(data["send_metadata_to_openai"])
         group_tone_settings.update(data.get("group_tone_settings", {}))
         # v3.32.2 zero-touch model migration:
         # Existing deployments may retain the old 5.4 / 5.5 selection in
@@ -31255,7 +30703,7 @@ def load_settings():
             if "gemini_model_default" in data:
                 gemini_model_default = str(data["gemini_model_default"])
             if "gemini_model_upgrade" in data:
-                gemini_model_upgrade = str(data["gemini_model_upgrade"])
+                gemini_model_upgrade = ai_provider.normalize_gemini_model(data["gemini_model_upgrade"])
             if data.get("ai_active_provider") in ("openai", "anthropic", "gemini"):
                 ai_provider.set_active_provider(
                     data["ai_active_provider"], respect_auto_switch=True)
@@ -31270,7 +30718,7 @@ def load_settings():
                     if _gm.get("default"):
                         _gc["default_model"] = _gm["default"]
                     if _gm.get("upgrade"):
-                        _gc["upgrade_model"] = _gm["upgrade"]
+                        _gc["upgrade_model"] = ai_provider.normalize_gemini_model(_gm["upgrade"])
                     ai_provider._save_config_to_disk(ai_provider._current_config)
         except Exception as _aie:
             logger.warning("[Load] AI provider 設定還原失敗: %s", _aie)
@@ -31290,10 +30738,10 @@ def load_settings():
             model_upgrade = ai_provider.DEFAULT_OPENAI_UPGRADE_MODEL
             model_threshold = 150
             claude_model_default = "claude-haiku-5-5"
-            claude_model_upgrade = "claude-sonnet-5-5"
+            claude_model_upgrade = "claude-sonnet-5-6"
             claude_auto_switch_enabled = True
             gemini_model_default = "gemini-3.1-flash-lite"
-            gemini_model_upgrade = "gemini-2.5-flash"
+            gemini_model_upgrade = "gemini-3.5-flash-lite"
             try:
                 ai_provider._ensure_initialized()
                 with ai_provider._config_lock:
@@ -32563,12 +32011,6 @@ def api_admin_enable_recommended():
     except Exception as e:
         results["ape"] = {"error": str(e)}
     
-    # Phase N ICL 啟用
-    try:
-        results["icl"] = icl_module.icl_set_config(enabled=True)
-    except Exception as e:
-        results["icl"] = {"error": str(e)}
-    
     # Phase Q CS 啟用
     try:
         results["cs"] = cs_module.cs_set_config(enabled=True)
@@ -32661,36 +32103,6 @@ def api_admin_tm_maint_decay():
 
 
 # ═══════════════════════════════════════════════════════════════════
-# v3.9.41 Phase N: In-context Learning admin endpoints
-# ═══════════════════════════════════════════════════════════════════
-
-@app.route("/api/admin/icl/stats", methods=["GET"])
-def api_admin_icl_stats():
-    if not check_manager_access("aiprovider"):
-        return jsonify({"error": "forbidden"}), 403
-    try:
-        return jsonify({"ok": True, "stats": icl_module.icl_stats()})
-    except Exception as e:
-        return jsonify({"ok": False, "error": str(e)}), 500
-
-
-@app.route("/api/admin/icl/config", methods=["POST"])
-def api_admin_icl_config():
-    if not check_manager_access("aiprovider"):
-        return jsonify({"error": "forbidden"}), 403
-    try:
-        data = request.get_json(force=True, silent=True) or {}
-        cfg = icl_module.icl_set_config(
-            enabled=data.get("enabled"),
-            max_examples=data.get("max_examples"),
-            min_score=data.get("min_score"),
-        )
-        return jsonify({"ok": True, "config": cfg})
-    except Exception as e:
-        return jsonify({"ok": False, "error": str(e)}), 500
-
-
-# ═══════════════════════════════════════════════════════════════════
 # v3.9.41 Phase O: Language Detection admin endpoints
 # ═══════════════════════════════════════════════════════════════════
 
@@ -32773,7 +32185,6 @@ def api_admin_dashboard_stats():
                 "K_batch": batch_module.batch_stats(),
                 "L_active_learning": al_module.al_stats(),
                 "M_tm_maintenance": tm_maint_module.maintenance_report(),
-                "N_icl": icl_module.icl_stats(),
                 "O_language_detection": ld_module.ld_stats(),
                 "Q_confidence_scoring": cs_module.cs_stats(),
             },
@@ -33837,7 +33248,7 @@ def api_admin_features():
     global image_translation_actions_enabled, image_translation_action_modes
     global silent_mode, welcome_settings
     global sender_name, sender_icon, sender_name_mode, sender_avatar_mode, video_ocr_enabled, location_translate_enabled
-    global translation_tone, translation_tone_custom, translation_temperature, translation_top_p, translation_seed, double_check_mode, double_check_threshold, double_check_keywords, fewshot_mode, logprobs_enabled, confidence_threshold, structured_output_enabled, prompt_caching_enabled, translation_logging_enabled, ab_test_enabled, stop_sequences_enabled, forbidden_words_zh, forbidden_words_id, reasoning_effort, send_user_id_to_openai, send_metadata_to_openai
+    global translation_tone, translation_tone_custom, translation_temperature, translation_top_p, translation_seed, double_check_mode, double_check_threshold, double_check_keywords, logprobs_enabled, confidence_threshold, structured_output_enabled, prompt_caching_enabled, translation_logging_enabled, ab_test_enabled, stop_sequences_enabled, forbidden_words_zh, forbidden_words_id, reasoning_effort, send_user_id_to_openai, send_metadata_to_openai
     global id_zh_cot_enabled, id_zh_cod_enabled, id_zh_pivot_enabled, id_zh_pivot_threshold, id_zh_double_translation
     global id_preprocessing_enabled, id_preprocessing_nano, multi_path_backtrans_enabled, multi_path_min_chars, quality_metrics_enabled
     global preserve_paragraphs_enabled, paragraph_split_translate, paragraph_split_threshold
@@ -35884,34 +35295,10 @@ def api_admin_forms_push():
         return jsonify({"error": "form not found"}), 404
     f = forms_data[fid]
     liff_url = "https://liff.line.me/" + LIFF_ID + "?id=" + fid
-    flex_msg = {
-        "type": "flex",
-        "altText": "📋 " + f["title_zh"] + " / " + f["title_id"],
-        "contents": {
-            "type": "bubble",
-            "size": "kilo",
-            "header": {
-                "type": "box", "layout": "vertical", "backgroundColor": "#7c6fef",
-                "paddingAll": "14px",
-                "contents": [{"type": "text", "text": "📋 " + f["title_zh"], "color": "#ffffff", "weight": "bold", "size": "md"},
-                             {"type": "text", "text": f["title_id"], "color": "#ffffffcc", "size": "sm", "margin": "xs"}]
-            },
-            "body": {
-                "type": "box", "layout": "vertical", "paddingAll": "14px",
-                "contents": [
-                    {"type": "text", "text": "請點擊下方按鈕填寫表單", "size": "sm", "color": "#999999", "wrap": True},
-                    {"type": "text", "text": "Silakan klik tombol di bawah untuk mengisi", "size": "sm", "color": "#999999", "wrap": True, "margin": "xs"},
-                    {"type": "text", "text": "欄位數 Jumlah kolom: " + str(len(f.get("fields", []))), "size": "xs", "color": "#666666", "margin": "md"},
-                ]
-            },
-            "footer": {
-                "type": "box", "layout": "vertical", "paddingAll": "10px",
-                "contents": [
-                    {"type": "button", "action": {"type": "uri", "label": "填寫表單 Isi Formulir", "uri": liff_url}, "style": "primary", "color": "#7c6fef", "height": "sm"}
-                ]
-            }
-        }
-    }
+    flex_msg = line_card_design.message(
+        "請填寫表單：" + f["title_zh"] + " / " + f["title_id"],
+        line_chat_cards.form_invitation(f["title_zh"], f["title_id"], len(f.get("fields", [])), liff_url,
+                                        assets=line_card_design.asset_base()))
     pushed = 0
     with ApiClient(configuration) as api_client:
         line_api = MessagingApi(api_client)
@@ -36127,7 +35514,11 @@ def health():
         "status": "ok",
         "version": VERSION,
         "deployment_commit": os.environ.get("RENDER_GIT_COMMIT", "") or None,
-        "reminder_card_artwork": bool(scheduled_reminders.reminder_asset_base()),
+        "reminder_card_artwork": bool(line_card_design.asset_base()),
+        "card_design_build": line_card_design.DESIGN_BUILD_ID,
+        "plant_handbook": {"build": plant_handbook.HANDBOOK_BUILD_ID, "fingerprint": plant_handbook.fingerprint(GLOSSARY_LOOKUP)},
+        "message_brief_build": translation_brief.BRIEF_BUILD_ID,
+        "translation_routing_build": translation_routing.ROUTING_BUILD_ID,
         "webhook_runtime_build": webhook_runtime.BUILD_ID,
         "worker_startup_build": _WORKER_STARTUP_BUILD,
         "provider_error_policy_build": ai_provider.ERROR_POLICY_BUILD_ID,
@@ -36178,7 +35569,7 @@ def admin_apply_best_defaults():
     global gemini_model_default, gemini_model_upgrade
     global translation_temperature, translation_top_p, translation_seed
     global double_check_mode, double_check_threshold
-    global fewshot_mode, logprobs_enabled, confidence_threshold, structured_output_enabled
+    global logprobs_enabled, confidence_threshold, structured_output_enabled
     global prompt_caching_enabled, reasoning_effort, openai_24h_cache_enabled
     global send_user_id_to_openai, send_metadata_to_openai
     global id_zh_cot_enabled, id_zh_cod_enabled, id_zh_pivot_enabled
@@ -36189,14 +35580,14 @@ def admin_apply_best_defaults():
     # The "best defaults" combo (researched May 2026)
     best = {
         # === Models ===
-        "model_default": "gpt-5.6-luna",      # 即時、高量翻譯
-        "model_upgrade": "gpt-5.6-terra",     # 長公告與複雜工廠語境
+        "model_default": ai_provider.DEFAULT_OPENAI_MODEL,          # 即時、高量翻譯
+        "model_upgrade": ai_provider.DEFAULT_OPENAI_UPGRADE_MODEL,  # 長公告
         "model_threshold": 150,               # 短訊息低延遲；長公告升級強模型
         "claude_model_default": "claude-haiku-5-5",
-        "claude_model_upgrade": "claude-sonnet-5-5",
+        "claude_model_upgrade": "claude-sonnet-5-6",
         "claude_auto_switch_enabled": True,
         "gemini_model_default": "gemini-3.1-flash-lite",
-        "gemini_model_upgrade": "gemini-2.5-flash",
+        "gemini_model_upgrade": "gemini-3.5-flash-lite",
         
         # === Sampling (only affects gpt-4 family; gpt-5 ignores) ===
         "translation_temperature": 0.0,       # Deterministic
@@ -36204,7 +35595,6 @@ def admin_apply_best_defaults():
         "translation_seed": 0,                # Random (no benefit for short translations)
         
         # === Quality controls ===
-        "fewshot_mode": "messages",           # OpenAI standard format (best quality)
         "logprobs_enabled": True,             # Confidence calculation (gpt-4 only, auto-skip on gpt-5)
         "confidence_threshold": 0.85,         # ⚠️ flag if below 85%
         "structured_output_enabled": False,   # Off — adds latency, marginal gain for translation
@@ -36234,7 +35624,7 @@ def admin_apply_best_defaults():
         # === Compliance / monitoring ===
         "translation_logging_enabled": True,  # Track for quality review
         "send_user_id_to_openai": True,       # Hashed, for abuse tracking
-        "send_metadata_to_openai": True,      # Filter dashboard by group/lang
+        "send_metadata_to_openai": False,     # 開啟後 OpenAI 會留存訊息內容
     }
     
     # Snapshot current values for diff
@@ -36244,7 +35634,7 @@ def admin_apply_best_defaults():
         "claude_auto_switch_enabled": claude_auto_switch_enabled,
         "gemini_model_default": gemini_model_default, "gemini_model_upgrade": gemini_model_upgrade,
         "translation_temperature": translation_temperature, "translation_top_p": translation_top_p,
-        "translation_seed": translation_seed, "fewshot_mode": fewshot_mode,
+        "translation_seed": translation_seed,
         "logprobs_enabled": logprobs_enabled, "confidence_threshold": confidence_threshold,
         "structured_output_enabled": structured_output_enabled,
         "double_check_mode": double_check_mode, "double_check_threshold": double_check_threshold,
@@ -36282,7 +35672,6 @@ def admin_apply_best_defaults():
     translation_temperature = best["translation_temperature"]
     translation_top_p = best["translation_top_p"]
     translation_seed = best["translation_seed"]
-    fewshot_mode = best["fewshot_mode"]
     logprobs_enabled = best["logprobs_enabled"]
     confidence_threshold = best["confidence_threshold"]
     structured_output_enabled = best["structured_output_enabled"]
@@ -36418,7 +35807,6 @@ def admin_health_check():
             "translate_upgrade": {"name": model_upgrade, "family": _model_family(model_upgrade)},
         },
         "advanced_settings_active": {
-            "fewshot_mode": fewshot_mode,
             "tone": translation_tone,
             "structured_output": structured_output_enabled,
             "logprobs": logprobs_enabled,
@@ -36586,16 +35974,8 @@ def debug_event_log():
     if _EVENT_LOG_FILE is None:
         _EVENT_LOG_FILE = _event_log_path()
     
-    entries = []
-    try:
-        if os.path.exists(_EVENT_LOG_FILE):
-            with open(_EVENT_LOG_FILE, "r", encoding="utf-8") as f:
-                entries = json.load(f)
-            if not isinstance(entries, list):
-                entries = []
-    except Exception as e:
-        entries = []
-    
+    entries = _event_log_read()
+
     filter_str = request.args.get("filter", "").lower()
     # v3.9.30c B19: 用 _safe_int 防炸
     n = _safe_int(request.args.get("n", "50"), default=50, min_val=1, max_val=1000)
@@ -36692,7 +36072,7 @@ def debug_vision_test():
     Usage:
       GET /debug/vision-test?key=KEY                      → 用 hardcode 簡單測試圖
       GET /debug/vision-test?key=KEY&msg_id=XXX           → 用指定的 LINE message_id 測
-      GET /debug/vision-test?key=KEY&model=gpt-5.6-terra → 指定模型
+      GET /debug/vision-test?key=KEY&model=gpt-6.1-terra → 指定模型
     """
     if request.args.get("key") != ADMIN_KEY:
         return jsonify({"error": "forbidden"}), 403
@@ -36842,7 +36222,7 @@ def debug_vision_test():
     html += "<p><b>用法:</b><br>"
     html += "&bull; <code>?key=KEY</code> → 用合成的 PNG 測試<br>"
     html += "&bull; <code>?key=KEY&amp;msg_id=LINE_MSG_ID</code> → 用真實 LINE 圖片測試<br>"
-    html += "&bull; <code>?key=KEY&amp;model=gpt-5.6-terra</code> → 換模型測<br>"
+    html += "&bull; <code>?key=KEY&amp;model=gpt-6.1-terra</code> → 換模型測<br>"
     html += "</p><hr>"
     html += "<h3>各階段:</h3>"
     import json as _json
@@ -36909,7 +36289,6 @@ def debug_last_translate():
         html.append(f'<div><span class="k">原文:</span> <span class="v">{d.get("src_text","")}</span></div>')
         html.append(f'<div><span class="k">方向:</span> {d.get("src_lang","?")} → {d.get("tgt_lang","?")}</div>')
         html.append(f'<div><span class="k">使用模型:</span> <span class="v">{d.get("model_picked","?")}</span></div>')
-        html.append(f'<div><span class="k">Few-shot 模式:</span> {d.get("fewshot_mode","?")}</div>')
         html.append(f'<div><span class="k">Tone:</span> {d.get("tone","?")}</div>')
         ec = d.get("example_pairs_in_prompt", 0)
         ec_class = "v" if ec >= 3 else ("warn" if ec >= 1 else "err")
@@ -37487,30 +36866,9 @@ _V2_DEFAULTS = {
     "quote":     True,   # LV1.3 Quote 引用視覺化
     "multilang": True,   # LV2 多語廣播專屬卡片
     "carousel":  False,  # LV3 Carousel (3+ 語言才用,佔版面)
-    "buttons":   True,   # LV4 互動按鈕
-    "hero":      False,  # LV5 Hero Image (圖片翻譯才有用,預設 OFF 避免每次)
-    "span":      False,  # LV6 Span 高亮 (token 略增,預設 OFF)
+    "span":      True,   # 時間、數量、機台編號標色
     "dynsize":   True,   # LV7 動態 size
 }
-
-# Per-language brand color (header 漸層用)
-# v3.9.45: 改深色配色 — 舊版 zh/id/vi/ja 全部寫死 #dc2626 純紅,
-# 國旗 emoji 自身含紅色(台灣旗紅藍白、印尼旗紅白、日本旗白紅、越南旗紅黃)
-# 在純紅背景上紅吃紅,視覺融合導致看不清。
-# 新配色原則:每語言獨立深色系,中等飽和、暗度足夠讓白色/紅色國旗對比都強。
-_LANG_BRAND = {
-    "zh": "#065f46",   # 深墨綠 (台灣)
-    "id": "#991b1b",   # 深紅 (印尼,保留紅意但深)
-    "th": "#1e40af",   # 深藍 (泰國)
-    "hi": "#c2410c",   # 深橘 (印度)
-    "vi": "#7c3aed",   # 深紫 (越南)
-    "ja": "#9d174d",   # 深玫紅 (日本)
-    "ko": "#1d4ed8",   # 藍 (韓國)
-    "en": "#0c4a6e",   # 深青 (英國)
-    # v3.16: 菲律賓(v3.14 新增 tl 目標語,品牌色補齊 — 深金,取國旗太陽黃)
-    "tl": "#a16207",
-}
-
 
 def get_flex_v2(group_id, key):
     """讀單一 v2 開關,fallback 到 _V2_DEFAULTS。"""
@@ -37551,207 +36909,10 @@ def get_flex_v2_all(group_id):
     return result
 
 
-def _flex_v2_size_for(text_len):
-    """LV7 動態 size — 根據文字長度自動選 size。"""
-    if text_len < 30:
-        return "micro"
-    elif text_len < 100:
-        return "kilo"
-    elif text_len < 300:
-        return "mega"
-    return "giga"
-
-
-def _byte_safe_truncate(s, max_bytes):
-    """UTF-8 byte 安全截斷:確保結果 encode 後 ≤ max_bytes,且不切碎多 byte 字元。"""
-    if not s:
-        return ""
-    enc = s.encode("utf-8")
-    if len(enc) <= max_bytes:
-        return s
-    # 二分逼近 (簡單版本:逐字 trim)
-    truncated = enc[:max_bytes]
-    # 修補:可能截到 utf-8 多 byte 字元中間
-    while truncated:
-        try:
-            return truncated.decode("utf-8")
-        except UnicodeDecodeError:
-            truncated = truncated[:-1]
-    return ""
-
-
-# ═══════════════════════════════════════════════════════════════════
-# v3.16 視覺系統 v3(2026-06-10)— 超越業界 LINE Flex 等級
-# 查證:Ligo/Echonora/T2GO/JFETEK 全是純文字或最簡 flex。
-# v3 使用 LINE Flex 官方最高階能力(競品皆未使用):
-#   • linearGradient 漸層 header(src 品牌色 → tgt 品牌色,視覺化「語言流向」)
-#   • filler + 窄 box = 真實左色條(取代「┃」字元 hack)
-#   • 語言品牌色語義化區塊(每語言固定色,不再隨機循環背景)
-#   • sender 色點 chip、footer 時間戳、alt_text 400 字上限防爆
-#   • 按鈕 adjustMode: shrink-to-fit 防截字
-# 所有 v2 開關(header/emphasis/quote/buttons/dynsize...)全部沿用,
-# 同名函式內升級 → 呼叫端與群組設定零改動;任何例外 fallback 舊版。
-# ═══════════════════════════════════════════════════════════════════
-_V3_BG        = "#102637"   # 卡片底:深靛黑
-_V3_SURFACE   = "#1D3D4D"   # 譯文區塊面
-_V3_SURFACE_2 = "#142F40"   # 原文區塊面
-_V3_TEXT_SUB  = "#C2D4E0"   # 次要文字
-_V3_TEXT_MUTE = "#A6BECC"   # 弱化文字
-_V3_BAR_MUTE  = "#507283"   # 原文左色條(中性)
-
-
-def _now_hhmm_tw():
-    """台灣時間 HH:MM(footer 時間戳用)。"""
-    try:
-        return time.strftime("%H:%M", time.gmtime(time.time() + 8 * 3600))
-    except Exception:
-        return ""
-
-
 def _flex_alt_text(prefix, text):
-    """alt_text 安全組裝:LINE 上限 400 字,超長譯文會整則發送失敗。
-    (順手治本:舊版直接 flag+譯文當 alt_text,長訊息有炸卡風險)"""
+    """alt_text 安全組裝:LINE 上限 400 字,超長譯文會整則發送失敗。"""
     alt = ((prefix or "") + " " + (text or "")).strip()
     return alt[:300] if len(alt) > 300 else (alt or "翻譯")
-
-
-def _flex_v3_accent_bar(color):
-    """真實垂直色條:4px 窄 box + filler,在 horizontal box 內自動撐滿高度。
-    這是 LINE Flex 官方做左邊框的正規技法,取代「┃」字元 hack。"""
-    return {
-        "type": "box", "layout": "vertical", "width": "4px",
-        "backgroundColor": color, "cornerRadius": "2px",
-        "contents": [{"type": "filler"}],
-    }
-
-
-def _flex_v3_lang_section(lang_code, text, big=True, label=None):
-    """語言區塊:品牌色左條 + 語言標籤 + 內文。單語譯文與多語廣播共用。"""
-    brand = _LANG_BRAND.get(lang_code, "#7c6fef")
-    flag = LANG_FLAGS.get(lang_code, "🌐")
-    lang_label = label if label is not None else (
-        flag + " " + (LANG_NAMES_ZH.get(lang_code, lang_code.upper())
-                      if lang_code != "zh" else "中文"))
-    return {
-        "type": "box", "layout": "horizontal", "margin": "sm",
-        "backgroundColor": _V3_SURFACE if big else _V3_SURFACE_2,
-        "cornerRadius": "8px", "paddingAll": "10px", "spacing": "md",
-        "contents": [
-            _flex_v3_accent_bar(brand if big else _V3_BAR_MUTE),
-            {
-                "type": "box", "layout": "vertical", "flex": 1,
-                "contents": [
-                    {"type": "text", "text": lang_label, "size": "xxs",
-                     "color": _V3_TEXT_MUTE, "weight": "bold"},
-                    {"type": "text", "text": text or " ",
-                     "size": "lg" if big else "xs",
-                     "color": "#ffffff" if big else "#9ca3af",
-                     "wrap": True, "margin": "xs",
-                     **({"weight": "bold"} if big else {})},
-                ],
-            },
-        ],
-    }
-
-
-def _flex_v3_sender_chip(sender_name, src_lang):
-    """Sender chip:語言品牌色點 + 名字(仿 IM avatar 視覺)。"""
-    brand = _LANG_BRAND.get(src_lang, "#7c6fef")
-    return {
-        "type": "box", "layout": "baseline", "margin": "sm", "spacing": "sm",
-        "contents": [
-            {"type": "text", "text": "●", "size": "xxs", "color": brand, "flex": 0},
-            {"type": "text", "text": sender_name, "size": "xs",
-             "color": _V3_TEXT_SUB, "flex": 1},
-        ],
-    }
-
-
-def _flex_v3_footer_row():
-    """Footer:AI 翻譯標識 + 台灣時間戳。"""
-    hhmm = _now_hhmm_tw()
-    return {
-        "type": "box", "layout": "horizontal", "margin": "md",
-        "contents": [
-            {"type": "text", "text": "AI 翻譯", "size": "xxs",
-             "color": _V3_TEXT_MUTE, "flex": 1},
-            {"type": "text", "text": hhmm or " ", "size": "xxs",
-             "color": _V3_TEXT_MUTE, "align": "end", "flex": 0},
-        ],
-    }
-
-
-def _flex_v2_header_bar(src_lang, tgt_lang, multi=False):
-    """v3.16 漸層 Header — src 品牌色 → tgt 品牌色 linearGradient,
-    視覺化「語言流向」。LINE Flex 官方功能,競品皆未使用。
-    保留 v3.9.45 的「旗 + lang code 文字」雙重辨識(旗色撞背景時仍可讀)。
-    """
-    from_color = _LANG_BRAND.get(src_lang, "#7c6fef")
-    to_color = _LANG_BRAND.get(tgt_lang, "#7c6fef")
-    src_flag = LANG_FLAGS.get(src_lang, "🌐")
-    tgt_flag = LANG_FLAGS.get(tgt_lang, "🌐")
-    mid_label = "⇄ 多語" if multi else "⇄"
-    return {
-        "type": "box", "layout": "horizontal",
-        "background": {
-            "type": "linearGradient", "angle": "115deg",
-            "startColor": from_color, "endColor": to_color,
-        },
-        "paddingTop": "10px", "paddingBottom": "10px",
-        "paddingStart": "14px", "paddingEnd": "14px",
-        "contents": [
-            {
-                "type": "box", "layout": "vertical", "flex": 1,
-                "contents": [
-                    {"type": "text", "text": src_flag, "size": "xl",
-                     "align": "start", "color": "#ffffff"},
-                    {"type": "text", "text": src_lang.upper(), "size": "xxs",
-                     "align": "start", "color": "#ffffffcc", "weight": "bold",
-                     "margin": "xs"},
-                ],
-            },
-            {
-                "type": "box", "layout": "vertical", "flex": 1,
-                "justifyContent": "center",
-                "contents": [
-                    {"type": "text", "text": mid_label, "size": "sm",
-                     "align": "center", "color": "#ffffff", "weight": "bold"},
-                ],
-            },
-            {
-                "type": "box", "layout": "vertical", "flex": 1,
-                "contents": [
-                    {"type": "text", "text": tgt_flag, "size": "xl",
-                     "align": "end", "color": "#ffffff"},
-                    {"type": "text", "text": tgt_lang.upper(), "size": "xxs",
-                     "align": "end", "color": "#ffffffcc", "weight": "bold",
-                     "margin": "xs"},
-                ],
-            },
-        ],
-    }
-
-
-def _flex_v2_quote_box(quoted_text):
-    """v3.16 Quote 引用 — 真實左色條(4px box + filler)取代「┃」字元 hack,
-    加「回覆」標籤。"""
-    qt = quoted_text[:80] + "..." if len(quoted_text) > 80 else quoted_text
-    return {
-        "type": "box", "layout": "horizontal", "margin": "sm", "spacing": "md",
-        "contents": [
-            _flex_v3_accent_bar("#6b7280"),
-            {
-                "type": "box", "layout": "vertical", "flex": 1,
-                "contents": [
-                    {"type": "text", "text": "↩ 回覆 / Reply", "size": "xxs",
-                     "color": _V3_TEXT_MUTE, "weight": "bold"},
-                    {"type": "text", "text": qt, "size": "xxs",
-                     "color": "#9ca3af", "wrap": True, "style": "italic",
-                     "margin": "xs"},
-                ],
-            },
-        ],
-    }
 
 
 _translation_action_cache = {}
@@ -37880,24 +37041,6 @@ def _translation_action_handover_rows(group_id, max_rows=120):
     return rows[-max(1, int(max_rows or 120)):]
 
 
-def _translation_variant_button(label, token, mode):
-    data = (
-        "action=show_language_menu&token=" + token
-        if mode == "personal"
-        else "action=translation_variant&mode=" + mode + "&token=" + token
-    )
-    return {
-        "type": "button", "style": "secondary", "height": "sm",
-        "adjustMode": "shrink-to-fit",
-        "action": {
-            "type": "postback",
-            "label": label,
-            "data": data,
-            "displayText": label,
-        },
-    }
-
-
 def _build_unified_translation_menu(group_id, original_text, translated_text, src_lang, tgt_lang,
                                     msg_id=None, kind="text", overlay_token=None):
     group_id = group_id or ""
@@ -37926,297 +37069,31 @@ def _build_image_translation_action_quick_reply(group_id, original_text, transla
                                            src_lang, tgt_lang, msg_id, "image", overlay_token)
 
 
-def _flex_v2_button_row(group_id, original_text, translated_text, tgt_lang, msg_id=None, src_lang=None):
-    # Translation controls now live only in the configured bottom menu.
-    # Durable acknowledgement controls are attached separately to the notice.
-    return None
-
-
-def _flex_v2_text_with_spans(text, highlights=None):
-    """LV6 Span — 高亮關鍵詞 (數字、客戶名、時間)。
-    highlights 是 [(start, end, style), ...]。"""
-    if not text or not highlights:
-        return {"type": "text", "text": text, "wrap": True, "color": "#ffffff", "size": "md"}
-    spans = []
-    last = 0
-    for start, end, style in highlights:
-        if start > last:
-            spans.append({"type": "span", "text": text[last:start], "color": "#ffffff"})
-        spans.append({
-            "type": "span", "text": text[start:end],
-            "color": style.get("color", "#fbbf24"),
-            "weight": style.get("weight", "bold"),
-            "decoration": style.get("decoration", "none"),
-        })
-        last = end
-    if last < len(text):
-        spans.append({"type": "span", "text": text[last:], "color": "#ffffff"})
-    return {"type": "text", "contents": spans, "wrap": True, "size": "md"}
-
-
-def _detect_v2_highlights(text):
-    """偵測文字內可以高亮的關鍵詞。回傳 [(start, end, style), ...]。
-    保守做法 — 只標數字 + 時間。客戶名因為要查表所以跳過。"""
-    if not text:
-        return []
-    spots = []
-    # 時間 HH:MM
-    for m in re.finditer(r'\b\d{1,2}:\d{2}\b', text):
-        spots.append((m.start(), m.end(), {"color": "#60a5fa", "weight": "bold"}))
-    # 工單號 / 大數字 (5+ 位數)
-    for m in re.finditer(r'\b\d{5,}\b', text):
-        spots.append((m.start(), m.end(), {"color": "#fbbf24", "weight": "bold"}))
-    # 中文「N把」「N根」等量詞 (數字+量詞)
-    for m in re.finditer(r'\d+\s*(把|根|噸|公斤|kg|m)', text):
-        spots.append((m.start(), m.end(), {"color": "#fb7185", "weight": "bold"}))
-    # 重疊去重 (取最早出現)
-    spots.sort()
-    cleaned = []
-    last_end = 0
-    for s, e, st in spots:
-        if s >= last_end:
-            cleaned.append((s, e, st))
-            last_end = e
-    return cleaned
-
-
 def build_translation_flex_v2(original, translated, src_lang, tgt_lang,
-                              sender_name_display=None, quoted_text=None,
-                              group_id=None, msg_id=None):
-    """v3.10 視覺升級版 translation flex。
-    所有 v2 升級都看 group_flex_v2 開關決定要不要套用。
-    若全部 OFF → 等同舊版 build_translation_flex 行為。
-    """
-    try:
-        v2 = get_flex_v2_all(group_id)
-        body_contents = []
-
-        # LV1.2 Header bar (取代原本的「原文上面什麼都沒有」)
-        header_block = None
-        if v2["header"]:
-            header_block = _flex_v2_header_bar(src_lang, tgt_lang)
-
-        # Quote 區
-        if quoted_text:
-            if v2["quote"]:
-                body_contents.append(_flex_v2_quote_box(quoted_text))
-            else:
-                # 舊版 fallback
-                qt = quoted_text[:50] + "..." if len(quoted_text) > 50 else quoted_text
-                body_contents.append({
-                    "type": "text", "text": "↩ " + qt,
-                    "size": "xxs", "color": "#6a6a7a", "wrap": True, "style": "italic",
-                })
-                body_contents.append({"type": "separator", "margin": "sm"})
-
-        # Sender chip(v3.16:品牌色點 + 名字)
-        if sender_name_display:
-            body_contents.append(_flex_v3_sender_chip(sender_name_display, src_lang))
-
-        # 原文區(v3.16:中性色條區塊;emphasis 關閉時放大字級)
-        if v2["emphasis"]:
-            body_contents.append(_flex_v3_lang_section(src_lang, original, big=False))
-        else:
-            sec = _flex_v3_lang_section(src_lang, original, big=False)
-            try:
-                sec["contents"][1]["contents"][1]["size"] = "sm"
-                sec["contents"][1]["contents"][1]["color"] = "#c3c9da"
-            except Exception:
-                pass
-            body_contents.append(sec)
-
-        # 譯文區(v3.16:目標語品牌色條 + 大字粗體;LV6 span 開:高亮關鍵詞)
-        tgt_flag_str = LANG_FLAGS.get(tgt_lang, "")
-        if v2["span"]:
-            highlights = _detect_v2_highlights(translated)
-            tx = _flex_v2_text_with_spans(translated, highlights)
-            body_contents.append({
-                "type": "box", "layout": "horizontal", "margin": "sm",
-                "backgroundColor": _V3_SURFACE, "cornerRadius": "8px",
-                "paddingAll": "10px", "spacing": "md",
-                "contents": [
-                    _flex_v3_accent_bar(_LANG_BRAND.get(tgt_lang, "#7c6fef")),
-                    {
-                        "type": "box", "layout": "vertical", "flex": 1,
-                        "contents": [
-                            {"type": "text",
-                             "text": tgt_flag_str + " " + LANG_NAMES_ZH.get(tgt_lang, tgt_lang.upper()),
-                             "size": "xxs", "color": _V3_TEXT_MUTE, "weight": "bold"},
-                            tx,
-                        ],
-                    },
-                ],
-            })
-        else:
-            sec = _flex_v3_lang_section(tgt_lang, translated, big=True)
-            if not v2["emphasis"]:
-                try:
-                    sec["contents"][1]["contents"][1]["size"] = "md"
-                except Exception:
-                    pass
-            body_contents.append(sec)
-
-        # LV4 互動按鈕
-        if v2["buttons"]:
-            btn_box = _flex_v2_button_row(group_id, original, translated, tgt_lang, msg_id, src_lang)
-            if btn_box:
-                body_contents.append(btn_box)
-
-        # v3.16 footer:AI 翻譯標識 + 時間戳
-        body_contents.append(_flex_v3_footer_row())
-
-        # LV7 動態 size
-        size = _flex_v2_size_for(len(translated)) if v2["dynsize"] else "kilo"
-
-        bubble = {
-            "type": "bubble",
-            "size": size,
-            "body": {
-                "type": "box", "layout": "vertical",
-                "contents": body_contents,
-                "backgroundColor": _V3_BG,
-                "paddingAll": "14px",
-                "cornerRadius": "12px",
-            },
-        }
-        if header_block:
-            bubble["header"] = {
-                "type": "box", "layout": "vertical",
-                "contents": [header_block],
-                "paddingAll": "0px",
-            }
-
-        return FlexMessage(
-            alt_text=_flex_alt_text(tgt_flag_str, translated),
-            contents=FlexContainer.from_dict(bubble),
-        )
-    except Exception as e:
-        logger.warning("build_translation_flex_v2 failed, falling back: %s", e)
-        # Fallback 到舊版
-        try:
-            return build_translation_flex(
-                original, translated,
-                LANG_FLAGS.get(src_lang, ""),
-                LANG_FLAGS.get(tgt_lang, ""),
-                sender_name_display, quoted_text,
-            )
-        except Exception:
-            return None
+                              sender_name_display=None, quoted_text=None, group_id=None):
+    """One translated message as a card, or None so the caller sends plain text."""
+    return build_multilang_flex_v2(original, [(tgt_lang, translated)], src_lang,
+                                   sender_name_display, quoted_text, group_id)
 
 
 def build_multilang_flex_v2(original, translations, src_lang="zh",
-                            sender_name_display=None, quoted_text=None,
-                            group_id=None):
-    """LV2: 多語廣播專屬 Flex - 每個目標語言獨立 box。
-    translations = [(lang_code, text), ...]
-    若 v2.carousel 開啟且翻譯 >= 3 種 → 改 carousel 多 bubble。
-    """
+                            sender_name_display=None, quoted_text=None, group_id=None):
+    """Every reader language on one card, or one page each when the group swipes."""
     try:
-        v2 = get_flex_v2_all(group_id)
-
-        # LV3 Carousel 模式 (3+ 語言 + carousel 開啟)
-        if v2["carousel"] and len(translations) >= 3:
-            bubbles = []
-            for lang_code, text in translations[:10]:  # carousel max 10 bubbles
-                bubbles.append(_build_single_lang_bubble(
-                    original, text, src_lang, lang_code,
-                    sender_name_display, quoted_text, group_id, v2,
-                ))
-            carousel = {"type": "carousel", "contents": bubbles}
-            return FlexMessage(
-                alt_text="🌐 " + " + ".join(LANG_FLAGS.get(l, "") for l, _ in translations),
-                contents=FlexContainer.from_dict(carousel),
-            )
-
-        # 預設:單一 bubble 包多個 sub-box
-        body_contents = []
-        if quoted_text and v2["quote"]:
-            body_contents.append(_flex_v2_quote_box(quoted_text))
-        if sender_name_display:
-            body_contents.append(_flex_v3_sender_chip(sender_name_display, src_lang))
-        # 原文(v3.16:中性色條區塊)
-        body_contents.append(_flex_v3_lang_section(src_lang, original, big=False))
-
-        # v3.16:每個語言一個「品牌色」語義區塊(取代舊版隨機循環背景色 —
-        # 顏色現在有意義:工人看色就知道是自己的語言,跟 header 品牌色一致)
-        for lang_code, text in translations:
-            body_contents.append(_flex_v3_lang_section(lang_code, text, big=True))
-
-        # v3.11 (2026-05-26): 拿掉「👎 翻錯」按鈕(歐那要求)
-        # 多語模式下整段按鈕區塊都拿掉(原本只有這一顆翻錯按鈕,沒按鈕就不加 box)
-        # 工人仍可用打字「/wrong」標錯。
-
-        # v3.16 footer
-        body_contents.append(_flex_v3_footer_row())
-
-        # Header(v3.16:漸層 + 多語標示)
-        header_block = None
-        if v2["header"]:
-            first_tgt = translations[0][0] if translations else "id"
-            header_block = _flex_v2_header_bar(src_lang, first_tgt,
-                                               multi=(len(translations) > 1))
-
-        # 動態 size
-        total_len = sum(len(t) for _, t in translations)
-        size = _flex_v2_size_for(total_len) if v2["dynsize"] else "mega"
-
-        bubble = {
-            "type": "bubble", "size": size,
-            "body": {
-                "type": "box", "layout": "vertical",
-                "contents": body_contents,
-                "backgroundColor": _V3_BG,
-                "paddingAll": "14px",
-                "cornerRadius": "12px",
-            },
-        }
-        if header_block:
-            bubble["header"] = {
-                "type": "box", "layout": "vertical",
-                "contents": [header_block],
-                "paddingAll": "0px",
-            }
-        alt = "🌐 " + " + ".join(LANG_FLAGS.get(l, "") for l, _ in translations[:3])
-        return FlexMessage(
-            alt_text=alt[:400],
-            contents=FlexContainer.from_dict(bubble),
-        )
-    except Exception as e:
-        logger.warning("build_multilang_flex_v2 failed: %s", e)
+        options = get_flex_v2_all(group_id)
+        settings = dict(sender=sender_name_display or "", quoted=quoted_text or "", options=options)
+        card = None
+        if options["carousel"] and len(translations) >= 3:
+            card = line_chat_cards.translation_carousel(original, translations, src_lang, **settings)
+        card = card or line_chat_cards.translation_bubble(original, translations, src_lang, **settings)
+        if card is None:
+            return None  # Too long for a card; plain text is delivered in full.
+        flags = "+".join(LANG_FLAGS.get(code, "") for code, _ in translations)
+        return FlexMessage(alt_text=_flex_alt_text(flags, translations[0][1]),
+                           contents=FlexContainer.from_dict(card))
+    except Exception as exc:
+        logger.warning("translation card failed, sending plain text: %s", exc)
         return None
-
-
-def _build_single_lang_bubble(original, translated, src_lang, tgt_lang,
-                              sender_name_display, quoted_text, group_id, v2):
-    """Carousel 用的單一 bubble (內部)。v3.16:同步 v3 視覺系統。"""
-    body_contents = []
-    if quoted_text and v2["quote"]:
-        body_contents.append(_flex_v2_quote_box(quoted_text))
-    if sender_name_display:
-        body_contents.append(_flex_v3_sender_chip(sender_name_display, src_lang))
-    body_contents.append(_flex_v3_lang_section(src_lang, original, big=False))
-    body_contents.append(_flex_v3_lang_section(tgt_lang, translated, big=True))
-    body_contents.append(_flex_v3_footer_row())
-    bubble = {
-        "type": "bubble", "size": "kilo",
-        "body": {
-            "type": "box", "layout": "vertical",
-            "contents": body_contents,
-            "backgroundColor": _V3_BG,
-            "paddingAll": "14px",
-            "cornerRadius": "12px",
-        },
-    }
-    if v2["header"]:
-        bubble["header"] = {
-            "type": "box", "layout": "vertical",
-            "contents": [_flex_v2_header_bar(src_lang, tgt_lang)],
-            "paddingAll": "0px",
-        }
-    return bubble
-
-
-
 
 
 def get_tts_enabled(group_id):
@@ -38679,102 +37556,41 @@ def try_natural_lang_setup(text, group_id, user_id):
     return ("ok", get_group_target_langs(group_id))
 
 
-def build_lang_panel_flex(group_id, banner=None):
-    """v3.14 語言設定面板:目前語言 + 每語言切換按鈕(postback)。
-    參考競品 UX 後重新設計:Ligo 要打 #set 指令、Echonora 要打整句,
-    我們直接給按鈕 — 手機上點一下就好。"""
-    cur = get_group_target_langs(group_id)
-    tts_on = False
+def build_lang_panel_flex(group_id, banner=None, good=True):
+    """語言設定面板:點語言加入或移除,已選的語言直接亮起。"""
+    return FlexContainer.from_dict(line_chat_cards.language_panel(
+        get_group_target_langs(group_id), VALID_TARGETS, LANG_NAMES_ZH, banner=banner or "", good=good,
+        speech=get_tts_enabled(group_id), assets=line_card_design.asset_base()))
+
+
+def build_group_status_message(group_id):
+    """/狀態 as a card. None on any problem, so the text answer is sent instead."""
     try:
-        tts_on = bool(get_tts_enabled(group_id))
-    except Exception:
-        pass
-
-    # 目前語言列
-    cur_label = "🇹🇼 中文 ⇄ " + " + ".join(
-        "{} {}".format(LANG_FLAGS.get(l, ""), LANG_NAMES_ZH.get(l, l)) for l in cur)
-
-    # 語言按鈕(2 欄排列省高度)
-    def _lang_btn(code):
-        active = code in cur
-        return {
-            "type": "button", "height": "sm",
-            "style": "primary" if active else "secondary",
-            **({"color": "#7c6fef"} if active else {}),
-            "action": {
-                "type": "postback",
-                "label": "{} {}{}".format(LANG_FLAGS.get(code, ""),
-                                          LANG_NAMES_ZH.get(code, code),
-                                          " ✓" if active else ""),
-                "data": "action=langtoggle&v=" + code,
-                "displayText": "{} {} {}".format(
-                    "➖ 移除" if active else "➕ 加入",
-                    LANG_FLAGS.get(code, ""), LANG_NAMES_ZH.get(code, code)),
-            },
-        }
-
-    rows = []
-    for i in range(0, len(VALID_TARGETS), 2):
-        pair = VALID_TARGETS[i:i + 2]
-        rows.append({
-            "type": "box", "layout": "horizontal", "spacing": "sm",
-            "contents": [_lang_btn(c) for c in pair],
-        })
-
-    body_contents = []
-    if banner:
-        body_contents.append({"type": "text", "text": banner, "size": "sm",
-                              "weight": "bold", "color": "#1a7f37", "wrap": True})
-        body_contents.append({"type": "separator", "margin": "sm"})
-    body_contents += [
-        {"type": "text", "text": "目前翻譯語言 / Bahasa aktif", "size": "xs",
-         "color": "#888888", "margin": "sm"},
-        {"type": "text", "text": cur_label, "size": "sm", "weight": "bold",
-         "wrap": True, "margin": "xs"},
-        {"type": "separator", "margin": "md"},
-        {"type": "text", "text": "點按鈕加入/移除語言(管理員)", "size": "xs",
-         "color": "#888888", "margin": "md"},
-        {"type": "text", "text": "Ketuk untuk tambah/hapus (admin)", "size": "xxs",
-         "color": "#aaaaaa"},
-        {"type": "box", "layout": "vertical", "spacing": "sm", "margin": "md",
-         "contents": rows},
-        {"type": "separator", "margin": "md"},
-        {"type": "text",
-         "text": "🔊 語音 TTS:" + ("開啟" if tts_on else "關閉") + "(/liff 可改)",
-         "size": "xxs", "color": "#aaaaaa", "margin": "md"},
-        {"type": "text", "text": "💬 也可直接打:「翻譯 中文和越南文」",
-         "size": "xxs", "color": "#aaaaaa"},
-        {"type": "text", "text": "📋 完整功能:/help・進階設定:/liff",
-         "size": "xxs", "color": "#aaaaaa"},
-    ]
-
-    bubble = {
-        "type": "bubble", "size": "mega",
-        "header": {
-            "type": "box", "layout": "vertical",
-            "backgroundColor": "#7c6fef", "paddingAll": "lg",
-            "contents": [
-                {"type": "text", "text": "🌐 翻譯設定", "color": "#ffffff",
-                 "weight": "bold", "size": "lg"},
-                {"type": "text", "text": "Pengaturan Terjemahan", "color": "#e0d7ff",
-                 "size": "sm", "margin": "xs"},
-            ],
-        },
-        "body": {"type": "box", "layout": "vertical", "spacing": "sm",
-                 "contents": body_contents},
-    }
-    return FlexContainer.from_dict(bubble)
+        switch = lambda enabled: ("開啟 / Aktif", "on") if enabled else ("關閉 / Nonaktif", "off")
+        image_mode = get_group_image_mode(group_id)
+        mentioned = factory_hub and factory_hub.options(group_id)["translation_mode"] == "mentioned"
+        rows = [("翻譯總開關", "Terjemahan", *switch(group_settings.get(group_id, True))),
+                ("文字訊息", "Pesan teks", *(("@機器人才翻", "ask") if mentioned else ("全部翻譯", "on"))),
+                ("圖片", "Gambar", *(("先詢問 / Tanya", "ask") if image_mode == "ask" else switch(image_mode == "translate"))),
+                ("語音", "Pesan suara", *switch(group_audio_settings.get(group_id, True))),
+                ("工單資訊查詢", "Info work order", *switch(image_mode == "work_order"))]
+        card = line_chat_cards.group_status(rows, get_group_target_langs(group_id), LANG_NAMES_ZH,
+                                            assets=line_card_design.asset_base())
+        return FlexMessage(alt_text="翻譯狀態 / Status terjemahan", contents=FlexContainer.from_dict(card))
+    except Exception as exc:
+        logger.warning("status card failed, sending text: %s", exc)
+        return None
 
 
-def send_lang_panel_flex(reply_token, group_id, banner=None):
+def send_lang_panel_flex(reply_token, group_id, banner=None, good=True):
     """送語言設定面板。回傳 True/False。"""
     try:
-        flex = build_lang_panel_flex(group_id, banner=banner)
+        flex = build_lang_panel_flex(group_id, banner=banner, good=good)
         with ApiClient(configuration) as api_client:
             api = MessagingApi(api_client)
             api.reply_message(ReplyMessageRequest(
                 reply_token=reply_token,
-                messages=[FlexMessage(alt_text="🌐 翻譯設定 / Pengaturan", contents=flex)],
+                messages=[FlexMessage(alt_text="翻譯語言設定 / Pengaturan bahasa", contents=flex)],
             ))
         return True
     except Exception as e:
@@ -38806,85 +37622,26 @@ def handle_langtoggle_postback(event, params):
     if code in cur:
         if len(cur) <= 1:
             send_lang_panel_flex(event.reply_token, group_id,
-                                 banner="⚠️ 至少要保留一個語言 / Minimal satu bahasa")
+                                 banner="至少要保留一個語言 / Minimal satu bahasa", good=False)
             return True
         cur.remove(code)
-        banner = "✅ 已移除 {} {}".format(LANG_FLAGS.get(code, ""), LANG_NAMES_ZH.get(code, code))
+        banner = "已移除{} / Dihapus".format(LANG_NAMES_ZH.get(code, code))
     else:
         if len(cur) >= 5:
             # Ligo MLT 上限也是 5 語;超過會讓每句譯文牆過長洗版
             send_lang_panel_flex(event.reply_token, group_id,
-                                 banner="⚠️ 最多 5 個語言 / Maksimal 5 bahasa")
+                                 banner="最多 5 個語言 / Maksimal 5 bahasa", good=False)
             return True
         cur.append(code)
-        banner = "✅ 已加入 {} {}".format(LANG_FLAGS.get(code, ""), LANG_NAMES_ZH.get(code, code))
+        banner = "已加入{} / Ditambahkan".format(LANG_NAMES_ZH.get(code, code))
     set_group_target_langs(group_id, cur)
     send_lang_panel_flex(event.reply_token, group_id, banner=banner)
     return True
 
 
 def build_onboarding_flex():
-    """Returns FlexContainer for new-group language picker."""
-    bubble = {
-        "type": "bubble", "size": "mega",
-        "header": {
-            "type": "box", "layout": "vertical",
-            "backgroundColor": "#7c6fef",
-            "paddingAll": "lg",
-            "contents": [
-                {"type": "text", "text": "🌐 翻譯機器人已加入", "color": "#ffffff", "weight": "bold", "size": "lg"},
-                {"type": "text", "text": "Translator Bot Aktif", "color": "#e0d7ff", "size": "sm", "margin": "xs"},
-            ],
-        },
-        "body": {
-            "type": "box", "layout": "vertical", "spacing": "md",
-            "contents": [
-                {"type": "text", "text": "請管理員選擇翻譯語言", "size": "md", "weight": "bold"},
-                {"type": "text", "text": "Admin pilih bahasa terjemahan", "size": "xs", "color": "#888888"},
-                {"type": "separator", "margin": "sm"},
-                {"type": "box", "layout": "vertical", "spacing": "sm", "margin": "md", "contents": [
-                    {"type": "button", "style": "primary", "color": "#7c6fef", "height": "sm",
-                     "action": {"type": "postback",
-                                "label": "🇹🇼 中 ⇄ 🇮🇩 印尼",
-                                "data": "action=onboard_lang&v=id",
-                                "displayText": "🇹🇼 ⇄ 🇮🇩  (中文 ⇄ 印尼 / Mandarin ⇄ Indonesia)"}},
-                    {"type": "button", "style": "primary", "color": "#7c6fef", "height": "sm",
-                     "action": {"type": "postback",
-                                "label": "🇹🇼 中 ⇄ 🇻🇳 越南",
-                                "data": "action=onboard_lang&v=vi",
-                                "displayText": "🇹🇼 ⇄ 🇻🇳  (中文 ⇄ 越南 / Mandarin ⇄ Việt)"}},
-                    {"type": "button", "style": "primary", "color": "#7c6fef", "height": "sm",
-                     "action": {"type": "postback",
-                                "label": "🇹🇼 中 ⇄ 🇹🇭 泰",
-                                "data": "action=onboard_lang&v=th",
-                                "displayText": "🇹🇼 ⇄ 🇹🇭  (中文 ⇄ 泰文 / Mandarin ⇄ Thai)"}},
-                    {"type": "button", "style": "primary", "color": "#7c6fef", "height": "sm",
-                     "action": {"type": "postback",
-                                "label": "🇹🇼 中 ⇄ 🇵🇭 菲律賓",
-                                "data": "action=onboard_lang&v=tl",
-                                "displayText": "🇹🇼 ⇄ 🇵🇭  (中文 ⇄ 菲律賓 / Mandarin ⇄ Filipino)"}},
-                    {"type": "button", "style": "secondary", "height": "sm",
-                     "action": {"type": "postback",
-                                "label": "🇹🇼+🇮🇩+🇻🇳 三語廣播",
-                                "data": "action=onboard_lang&v=id,vi",
-                                "displayText": "🇹🇼 + 🇮🇩 + 🇻🇳  (3 languages)"}},
-                    {"type": "button", "style": "secondary", "height": "sm",
-                     "action": {"type": "postback",
-                                "label": "🌐 更多語言(日/韓/英/印地…)",
-                                "data": "action=langpanel",
-                                "displayText": "🌐 開啟語言設定面板"}},
-                ]},
-                {"type": "separator", "margin": "md"},
-                {"type": "text", "text": "也可直接打:「翻譯 中文和越南文」",
-                 "size": "xxs", "color": "#aaaaaa", "align": "center", "margin": "md"},
-                {"type": "text", "text": "打「設定」可隨時開設定面板 / Ketik 設定",
-                 "size": "xxs", "color": "#aaaaaa", "align": "center"},
-                {"type": "text", "text": "輸入 /help 看完整功能 / Ketik /help",
-                 "size": "xxs", "color": "#aaaaaa", "align": "center", "margin": "sm"},
-            ],
-        },
-    }
-    return FlexContainer.from_dict(bubble)
+    """First card in a new group: pick the language pair."""
+    return FlexContainer.from_dict(line_chat_cards.welcome(LANG_NAMES_ZH, assets=line_card_design.asset_base()))
 
 
 def send_onboarding_flex(reply_token, group_id):

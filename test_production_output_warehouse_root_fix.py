@@ -131,7 +131,7 @@ class ProductionOutputWarehouseRootFixTests(unittest.TestCase):
         self.assertIn("hasil produksi mesin / output produksi", source)
         self.assertNotIn("H、S異型棒=H, S, batang bentuk khusus(three separate types)", source)
         self.assertIn("batang profil khusus berbentuk S dan H", source)
-        self.assertIn("implicit_quantity_unit_instruction", source)
+        self.assertIn("infer_implicit_quantity_units", source)
         self.assertIn("limit=5", source)
 
 

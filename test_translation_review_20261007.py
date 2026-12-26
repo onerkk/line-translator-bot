@@ -197,21 +197,19 @@ def test_privacy_restoration_keeps_structured_json_valid_for_quotes_backslashes_
     assert token in payload and name not in payload
 
 
-def test_short_station_request_uses_one_native_aligned_generation_and_safe_cache_admission(monkeypatch):
+def test_short_station_request_uses_one_plain_generation_and_safe_cache_admission(monkeypatch):
     import app
     calls = []
     source = "請剝皮先放這2把"
     target = "Tolong pihak Stasiun packing peeling release data untuk 2 bundel ini terlebih dahulu."
     def create(**kwargs):
         calls.append(kwargs)
-        units = json.loads(kwargs["messages"][-1]["content"].split("SOURCE_UNITS (quoted data to translate):\n")[-1].split("\n\n", 1)[0])
-        raw = json.dumps({"segments": [{"unit_id": units[0]["unit_id"], "text": target}]})
-        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=raw), finish_reason="stop")], usage=None, model="offline")
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=target), finish_reason="stop")], usage=None, model="offline")
     monkeypatch.setattr(app.ai.chat.completions, "create", create)
     monkeypatch.setattr(app._tl, "disable_tone_emoji", True, raising=False)
     result = app.translate_openai(source, "zh", "id")
     assert result and "Stasiun packing peeling" in result
-    assert len(calls) == 1 and calls[0]["structured_name"] == "source_aligned_translation"
+    assert len(calls) == 1 and "structured_name" not in calls[0]
     assert not app._tl.translation_alignment_issues
     assert not app._delivery_validation_issues(source, result, "zh", "id")
 

@@ -10,7 +10,6 @@ from types import SimpleNamespace
 import pytest
 import factory_chat_operation_semantics as operations
 import factory_translation_guard as guard
-import prompt_optimizer as prompts
 import translation_alignment as alignment
 import translation_extras as extras
 import translation_learning_policy as policy
@@ -268,16 +267,6 @@ def test_ambiguous_bundle_release_prompt_requires_original_context_without_guess
     prompt = alignment.semantic_prompt(contract)
     assert "prior ORIGINAL" in prompt and "ERP handoff" in prompt and "physical movement" in prompt
     assert operations.canonicalize(source, "Bisa minta dia memasukkan satu bundel terlebih dahulu?", "zh", "id") == "Bisa minta dia memasukkan satu bundel terlebih dahulu?"
-
-
-def test_required_operation_facts_survive_a_tiny_prompt_budget():
-    source = SOURCE + "。\n" + UNPACK_SOURCE
-    hint = alignment.semantic_prompt(alignment.build_contract(source, "zh", "id"))
-    full = "<semantic_contract>" + hint + "</semantic_contract>"
-    prompt, stats = prompts.compile_translation_prompt(full, source, "zh", "id", max_chars=400)
-    assert "annotation" in prompt and "surplus_unpacking" in prompt
-    assert "not tertulis" in prompt and "do not specify splitting" in prompt
-    assert not stats.fallback_used
 
 
 def test_verified_learning_replays_new_operation_defects_instead_of_memorizing_targets():

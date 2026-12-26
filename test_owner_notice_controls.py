@@ -4,6 +4,8 @@ import json
 
 import pytest
 
+import line_card_design
+
 from test_line_factory_features import hub, storage, event, GROUP, OTHER, USER, COLLEAGUE
 from test_ack_recipient_scope import begin, tagged, THIRD
 from test_ack_repeat_controls import stored, tick
@@ -32,9 +34,11 @@ def test_only_sender_or_bot_admin_can_manage_notice(hub, role, action):
     else:
         assert uid in saved["status_views"] and len(replies) == 1
         message = replies[0]["message_obj"].to_dict()
-        assert message["type"] == "text" and "substitution" not in message
-        assert row["original"] not in message["text"] and row["translated"] not in message["text"]
-        assert "指定成員未回覆" in message["text"] and "Adi" in message["text"]
+        assert message["type"] == "flex" and "substitution" not in json.dumps(message)
+        shown = line_card_design.words(message["contents"]) + message["altText"]
+        assert row["original"] not in shown and row["translated"] not in shown
+        assert "指定成員未回覆" in shown and "Adi" in shown and "0 / 1" in shown
+        assert "指定成員未回覆" in replies[0]["fallback_text"] and "Adi" in replies[0]["fallback_text"]
         assert saved["wake_at"] == before["wake_at"]
         data = hub.app.test_client().get("/api/admin/factory/receipts?group_id=" + GROUP).json["notices"][0]
         assert uid in data["status_views"]
@@ -85,7 +89,11 @@ def test_new_notice_footer_and_quick_reply_remove_help_and_explanatory_text(hub)
         elif isinstance(value, list):
             for child in value:
                 yield from nodes(child)
-    assert not any(n.get("type") == "text" for n in nodes(footer))
+    # Every label belongs to a button; nothing in the footer merely explains.
+    def loose(value, inside=False):
+        inside = inside or "action" in value
+        return (value.get("type") == "text" and not inside) or any(loose(child, inside) for child in value.get("contents", []))
+    assert not loose(footer)
     assert "factory_ack" in json.dumps(footer) and "factory_help" not in json.dumps(footer)
     assert "factory_help" not in json.dumps(notice_footer(row["token"], [("了解", "factory_ack"), ("說明", "factory_help")]))
     for preview in (False, True):

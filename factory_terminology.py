@@ -582,6 +582,15 @@ class FactoryTermMatch:
     category: str = ""
 
 
+def _latin_edges_are_words(source: str, start: int, end: int) -> bool:
+    """A Latin/digit edge of a term must not continue into a longer code."""
+    def alnum(char: str) -> bool:
+        return char.isascii() and char.isalnum()
+    if alnum(source[start]) and start > 0 and alnum(source[start - 1]):
+        return False
+    return not (alnum(source[end - 1]) and end < len(source) and alnum(source[end]))
+
+
 def _normalize_text(value: Any) -> str:
     text = unicodedata.normalize("NFKC", str(value or ""))
     return text.replace("\u3000", " ")
@@ -1041,6 +1050,8 @@ class FactoryTerminologyEngine:
                 reverse=True,
             )
             for end, surface, canonical_source, row in candidates:
+                if not _latin_edges_are_words(source, position, end):
+                    continue  # the button name OL is not inside HOLD
                 context_rule = row.get("_alias_context")
                 if context_rule and not _alias_context_matches(source, position, end, context_rule):
                     continue

@@ -15,7 +15,6 @@ import active_learning as learning
 import glossary_policy as policy
 import glossary_enforcement as enforcement
 import factory_terminology as terms
-import prompt_optimizer as prompts
 import translation_casebook as casebook
 
 SOURCE = "巨昌有備註端面不貼華新標籤，這是指爐號標籤的部分，後續有包到再只注意一下"
@@ -94,57 +93,20 @@ def test_good_first_response_survives_text_and_image_entry_without_product_inser
     system = calls[0]["messages"][0]["content"]
     assert "nomor heat" in system and "permukaan ujung" in system
     assert "label produk" not in system and "nomor furnace" not in system
-    assert "relevant_failure_rules" not in system
-    assert "relevant_context_rules" not in system
-    assert "later clarifications" in system
+    assert "A later clause may limit an earlier one" in system
 
 
-def test_actual_request_does_not_call_historical_prompt_parser(runtime, monkeypatch):
-    def forbidden(*a, **k):
-        raise AssertionError("production must not scrape the old prompt")
-    monkeypatch.setattr(prompts, "compile_translation_prompt", forbidden)
-    monkeypatch.setattr(prompts, "_select_context_rules", forbidden)
-    monkeypatch.setattr(prompts, "_select_vocab", forbidden)
-    calls = []
-    monkeypatch.setattr(app.ai.chat.completions, "create", lambda **kw: calls.append(kw) or fake_response(TARGET))
-    assert app.translate_openai(SOURCE, "zh", "id") == TARGET
-    assert len(calls) == 1
-
-
-@pytest.mark.parametrize("source,needs", [
-    ("今天辛苦了", False), ("Terima kasih", False),
-    ("標籤不貼端面，這裡指客戶標籤", True),
-    ("不要在所有標籤上寫，僅修改爐號標籤", True),
-    ("Tidak perlu mengganti label", True),
-    ("Hanya label pelanggan yang diganti", True),
-    ("先確認資料再入庫", True),
-])
-def test_reasoning_budget_follows_relationships_and_polarity(source, needs):
-    assert prompts.needs_semantic_reasoning(source) == needs
-
-
-def test_simple_request_uses_fast_path_but_original_context_keeps_reasoning(runtime, monkeypatch):
+def test_a_greeting_and_a_reply_use_the_same_cached_page_and_effort(runtime, monkeypatch):
     calls = []
     monkeypatch.setattr(app.ai.chat.completions, "create", lambda **kw: calls.append(kw) or fake_response("Terima kasih atas kerja keras hari ini."))
     app.translate_openai("今天辛苦了", "zh", "id")
-    assert calls[0]["translation_fast_quality"]
-    assert calls[0].get("reasoning_effort") in (None, "none")
     app._tl.quoted_context_source = "下一班還沒接手"
     app.translate_openai("今天辛苦了", "zh", "id")
-    assert not calls[1]["translation_fast_quality"]
+    assert calls[0]["reasoning_effort"] == calls[1]["reasoning_effort"] == "low"
+    assert calls[0]["messages"][0] == calls[1]["messages"][0]
+    assert "下一班還沒接手" in calls[1]["messages"][-1]["content"]
+    assert "下一班還沒接手" not in calls[0]["messages"][-1]["content"]
     assert len(calls) == 2  # One generation for each independent request.
-
-
-def test_direct_compiler_preserves_required_source_facts_even_with_tiny_legacy_budget(monkeypatch):
-    monkeypatch.setenv("PROMPT_MAX_CHARS", "1")
-    source_facts = "<semantic_contract>不得改成已完成，A1 的值是 0.25 kg。</semantic_contract>"
-    prompt, _ = prompts.compile_request_prompt("A1", "zh", "id", semantic_prompt=source_facts,
-        source_constraints=(source_facts, "<other_constraint>B2 != A1</other_constraint>"))
-    assert prompt.count(source_facts) == 1
-    assert "B2 != A1" in prompt
-    prefix, suffix = prompts.split_cache_prefix(prompt)
-    assert "A1" not in prefix
-    assert source_facts in suffix
 
 
 def test_unknown_human_correction_is_retrieved_without_new_error_rules(runtime, monkeypatch, tmp_path):

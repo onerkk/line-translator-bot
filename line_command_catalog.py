@@ -2,6 +2,9 @@
 import re
 from urllib.parse import urlencode
 
+import line_card_design as ui
+from line_card_design import txt
+
 BUILD_ID = "2026-11-19.ui107"
 
 
@@ -131,27 +134,13 @@ def usage_text(key):
             ("\n\n範例 / Contoh:\n" + row["example"] if row["example"] else ""))
 
 
-def txt(text, size="sm", color="#203447", **options):
-    return dict(type="text", text=text or "—", size=size, color=color, wrap=True, **options)
-
-
 # ======================================================================
-# /help  (ui105, 2026-10-21)
-# Commands are visible on the first screen: every category bubble lists
-# its commands with a one-line meaning; tapping a row opens that command's
-# detail card. A "most used" bubble comes first. No separate category menu.
+# /help
+# Commands are visible on the first screen: every category page lists its
+# commands with a one-line meaning; tapping a row opens that command's detail
+# card. A "most used" page comes first. No separate category menu.
 # ======================================================================
-HELP_BUILD = "2026-10-21.ui105"
-BRAND = "#102F42"
-ACCENT = {
-    "start": "#0E9C8A", "ack": "#D97706", "tools": "#2563EB", "media": "#7C3AED",
-    "buttons": "#DB2777", "quality": "#DC2626", "settings": "#059669", "names": "#0891B2",
-    "admin": "#475569", "popular": "#102F42",
-}
-ICON = {
-    "start": "💬", "ack": "📋", "tools": "🏭", "media": "🖼️", "buttons": "🔘",
-    "quality": "✅", "settings": "⚙️", "names": "👤", "admin": "🛠️", "popular": "⭐",
-}
+HELP_BUILD = "2026-12-26.night-and-gold"
 POPULAR = ("ack", "handover", "mylang", "wrong", "factory", "status", "help")
 ROWS_PER_BUBBLE = 9
 
@@ -162,103 +151,133 @@ def brief(text, limit=26):
     return head if len(head) <= limit else head[:limit - 1] + "…"
 
 
-def nav(label, topic, lang, *, style="link", color=None):
-    return dict(type="button", height="sm", style=style, color=color or "#087F78",
-                action=dict(type="postback", label=label[:20], data="action=help&" + urlencode(dict(topic=topic, lang=lang))))
+def nav(label, topic, lang):
+    return ui.secondary(label, ui.postback(label, "action=help&" + urlencode(dict(topic=topic, lang=lang))))
 
 
-def bubble(category, title, subtitle, contents, footer):
-    accent = ACCENT.get(category, BRAND)
-    return {"type": "bubble", "size": "mega",
-            "header": {"type": "box", "layout": "vertical", "paddingAll": "18px", "backgroundColor": BRAND,
-                       "contents": [
-                           txt(ICON.get(category, "💬") + "  " + title, "lg", "#FFFFFF", weight="bold"),
-                           txt(subtitle, "xs", accent if category != "popular" else "#BED3DD", margin="sm")]},
-            "body": {"type": "box", "layout": "vertical", "paddingAll": "12px", "spacing": "sm",
-                     "backgroundColor": "#FFFFFF", "contents": contents},
-            "footer": {"type": "box", "layout": "horizontal", "paddingAll": "8px", "spacing": "sm",
-                       "backgroundColor": "#F1F7F8", "contents": footer}}
+def _head(category, title, subtitle, assets):
+    """The first page carries the artwork; the others keep its layout with an icon."""
+    if category == "popular":
+        return ui.header("help", title, subtitle, assets)
+    words = ui.box([
+        ui.one_line(title, ui.fitted(title, 194, ("22px", "20px", "18px", "16px", "14px")), ui.PAPER, weight="bold"),
+        ui.row([ui.box([], width="15px", height="3px", cornerRadius="2px", backgroundColor=ui.GOLD),
+                ui.one_line(subtitle, "12px", ui.HAZE, weight="bold", margin="6px")], margin="4px")], flex=1)
+    contents = [words]
+    if assets:
+        contents.append(ui.box([ui.image("card-icon-" + category + "-v1.png", assets)], width="54px", height="54px",
+                               flex=0, paddingAll="12px", cornerRadius="16px", backgroundColor="#FFFFFF1A",
+                               borderWidth="1px", borderColor="#FFFFFF38"))
+    return ui.row(contents, height="100px", paddingAll="0px", paddingStart="20px", paddingEnd="20px", spacing="12px",
+                  backgroundColor=ui.NIGHT, background={"type": "linearGradient", "angle": "115deg",
+                                                        "startColor": ui.NIGHT, "endColor": "#3A2FB0"})
+
+
+def bubble(category, title, subtitle, contents, footer, assets=""):
+    card = {"type": "bubble", "size": "mega", "header": _head(category, title, subtitle, assets),
+            "body": ui.box(contents, paddingAll="8px", backgroundColor=ui.PAPER)}
+    if footer:
+        card["footer"] = ui.box(footer, "horizontal", paddingAll="12px", spacing="8px", backgroundColor=ui.MIST)
+    return card
+
+
+def _list(rows):
+    """Hairlines between rows, none after the last."""
+    lined = []
+    for row in rows:
+        lined += [{"type": "separator"}, row] if lined else [row]
+    return lined
 
 
 def command_row(row, lang, category):
     """One tappable row. Kept small on purpose: LINE rejects a Flex message
     whose JSON exceeds 50 KB, and the menu lists every command at once."""
-    accent = ACCENT.get(row["category"], BRAND)
     names = "/" + row["english"] + "  /" + row["chinese"]
     meaning = brief(row["description"] if lang == "zh" else row["indonesian"], 26 if lang == "zh" else 34)
     if row["admin"]:
         meaning += " · " + ("管理員" if lang == "zh" else "Admin")
-    return {"type": "box", "layout": "horizontal", "paddingAll": "8px", "cornerRadius": "10px",
-            "backgroundColor": "#F6F9FA",
+    return {"type": "box", "layout": "horizontal", "alignItems": "center", "paddingAll": "8px",
             "action": {"type": "postback", "label": ("/" + row["chinese"])[:20],
                        "data": "action=help&" + urlencode(dict(topic="cmd:" + row["key"], lang=lang))},
             "contents": [
-                {"type": "box", "layout": "vertical", "width": "4px", "backgroundColor": accent, "contents": []},
-                {"type": "text", "wrap": True, "margin": "md", "size": "sm", "contents": [
-                    {"type": "span", "text": names, "weight": "bold", "color": BRAND},
-                    {"type": "span", "text": "\n" + meaning, "size": "xs", "color": "#526577"}]}]}
+                {"type": "text", "wrap": True, "size": "15px", "contents": [
+                    {"type": "span", "text": names, "weight": "bold"},
+                    {"type": "span", "text": "\n" + meaning, "size": "12px", "color": ui.MUTED}]},
+                {"type": "text", "text": "›", "size": "20px", "color": "#8D97B8", "flex": 0}]}
+
+
+def _note(words, color=ui.MUTED):
+    return ui.box([txt(words, "11px", color)], paddingAll="8px")
 
 
 def guide_row(title, description):
-    return {"type": "box", "layout": "vertical", "paddingAll": "12px", "cornerRadius": "12px",
-            "backgroundColor": "#F6F9FA", "spacing": "xs",
-            "contents": [txt(title, "sm", BRAND, weight="bold"), txt(description, "xs", "#526577")]}
+    return ui.box([txt(title, "15px", ui.INK, weight="bold"), txt(description, "13px", ui.MUTED, margin="3px")],
+                  paddingAll="10px")
 
 
-def _category_bubbles(category, rows, lang):
+def _switch(lang, topic):
+    return nav("Bahasa Indonesia" if lang == "zh" else "中文說明", topic, "id" if lang == "zh" else "zh")
+
+
+def _popular_bubble(rows, lang, assets):
+    body = _list([command_row(r, lang, "popular") for r in rows])
+    body.append(_note("英文或中文都可以，例如 /ack = /確認。直接傳訊息就會翻譯。" if lang == "zh"
+                      else "Boleh Inggris atau Mandarin (/ack = /確認). Kirim pesan biasa untuk menerjemahkan."))
+    return bubble("popular", "常用指令" if lang == "zh" else "Sering dipakai",
+                  "向右滑看分類" if lang == "zh" else "GESER → KATEGORI", body, [_switch(lang, "")], assets)
+
+
+def _category_bubbles(category, rows, lang, assets="", *, alone=True):
+    """Pages of one category. Inside the full menu they need no way back,
+    and the space saved keeps every command within LINE's size limit."""
     zh, idn = CATEGORIES[category]
     title, subtitle = (zh, idn) if lang == "zh" else (idn, zh)
+    footer = [nav("全部指令" if lang == "zh" else "Semua perintah", "", lang), _switch(lang, category)] if alone else []
     guides = GUIDES.get(category)
     if guides:
         body = [guide_row(g[0] if lang == "zh" else g[1], g[2] if lang == "zh" else g[3]) for g in guides]
-        return [bubble(category, title, subtitle, body, [nav("全部指令" if lang == "zh" else "Semua perintah", "", lang),
-                                                       nav("Bahasa Indonesia" if lang == "zh" else "中文", category, "id" if lang == "zh" else "zh")])]
+        return [bubble(category, title, subtitle, _list(body), footer, assets)]
     pages = []
     total = (len(rows) + ROWS_PER_BUBBLE - 1) // ROWS_PER_BUBBLE
     for offset in range(0, len(rows), ROWS_PER_BUBBLE):
-        body = [command_row(r, lang, category) for r in rows[offset:offset + ROWS_PER_BUBBLE]]
+        body = _list([command_row(r, lang, category) for r in rows[offset:offset + ROWS_PER_BUBBLE]])
         if category == "ack" and offset == 0:
-            body.append(txt("了解只記錄，不另發訊息；查看回覆與停止提醒限發起人與管理員。" if lang == "zh"
-                            else "Paham hanya dicatat; Status dan Stop hanya untuk pengirim/admin.", "xxs", "#087F78", margin="sm"))
+            body.append(_note("了解只記錄，不另發訊息；查看回覆與停止提醒限發起人與管理員。" if lang == "zh"
+                              else "Paham hanya dicatat; Status dan Stop hanya untuk pengirim/admin.", ui.TEAL))
         page = (" · " + str(offset // ROWS_PER_BUBBLE + 1) + "/" + str(total)) if total > 1 else ""
-        pages.append(bubble(category, title, subtitle + page + ("  點指令看用法" if lang == "zh" else "  Ketuk untuk detail"), body,
-                            [nav("全部指令" if lang == "zh" else "Semua perintah", "", lang),
-                             nav("Bahasa Indonesia" if lang == "zh" else "中文", category, "id" if lang == "zh" else "zh")]))
+        pages.append(bubble(category, title, subtitle + page, body, footer, assets))
     return pages
 
 
-def _detail_bubble(row, lang):
-    accent = ACCENT.get(row["category"], BRAND)
+def _detail_bubble(row, lang, assets=""):
     zh, idn = CATEGORIES[row["category"]]
     usage = (" " + row["usage"]) if row["usage"] else ""
-    chip = lambda text: {"type": "box", "layout": "vertical", "paddingAll": "8px", "cornerRadius": "10px",
-                         "backgroundColor": accent, "flex": 0,
-                         "contents": [txt(text, "sm", "#FFFFFF", weight="bold")]}
     scope = {"both": "群組／私訊 · Grup/pribadi", "group": "群組 · Grup", "dm": "私訊 · Pribadi"}[row["scope"]]
-    body = [
-        {"type": "box", "layout": "horizontal", "spacing": "sm", "contents": [chip("/" + row["english"]), chip("/" + row["chinese"])]},
-        txt("/" + row["english"] + "  /" + row["chinese"], "xxs", "#9AAABB", margin="sm"),
-        txt(("管理員 · Admin · " if row["admin"] else "") + scope, "xxs", "#647689"),
-        txt(row["description"] if lang == "zh" else row["indonesian"], "sm", margin="md"),
-        txt(row["indonesian"] if lang == "zh" else row["description"], "xs", "#526577", margin="sm"),
-    ]
+    sections = [("zh", row["description"]), ("id", row["indonesian"])]
+    tags = [ui.pill("/" + row["chinese"], ui.INDIGO, ui.INDIGO_TINT), ui.pill("/" + row["english"], ui.TEAL, ui.TEAL_TINT)]
+    if row["admin"]:
+        tags.append(ui.pill("管理員 / Admin", ui.AMBER, ui.AMBER_TINT))
+    body = [ui.box([ui.box(tags, "horizontal", spacing="6px"), txt(scope, "11px", ui.MUTED, margin="7px")])]
+    for code, words in sections if lang == "zh" else sections[::-1]:
+        body.append(ui.section(code, words, size="15px", clocks=False, margin="14px"))
     if row["usage"]:
-        body.append({"type": "box", "layout": "vertical", "paddingAll": "10px", "cornerRadius": "10px", "backgroundColor": "#F1F7F8", "margin": "md",
-                     "contents": [txt("用法 / Format", "xxs", "#647689"), txt("/" + row["chinese"] + usage, "sm", BRAND, weight="bold", margin="xs")]})
+        body.append(ui.panel([txt("用法 / Format", "11px", ui.MUTED, weight="bold"),
+                              txt("/" + row["chinese"] + usage, "15px", ui.INK, weight="bold", margin="3px")], margin="14px"))
     if row["example"]:
-        body.append({"type": "box", "layout": "vertical", "paddingAll": "10px", "cornerRadius": "10px", "backgroundColor": "#EAF7F5", "margin": "md",
-                     "contents": [txt("範例 / Contoh", "xxs", "#087F78"), txt(row["example"], "sm", "#0B5F58", margin="xs")]})
-    footer = [nav("← " + (zh if lang == "zh" else idn), row["category"], lang)]
+        body.append(ui.panel([txt("範例 / Contoh", "11px", ui.TEAL, weight="bold"),
+                              txt(row["example"], "15px", ui.INK_SOFT, margin="3px")], ui.TEAL_TINT, margin="10px"))
+    footer = [nav("‹ 返回分類" if lang == "zh" else "‹ Kembali", row["category"], lang)]
     if not row["usage"]:
-        footer.append(dict(type="button", height="sm", style="primary", color=accent,
-                           action=dict(type="message", label=("送出 /" + row["chinese"])[:20], text="/" + row["chinese"])))
+        send = ("送出 /" if lang == "zh" else "Kirim /") + row["chinese"]
+        footer.append(ui.primary(send, dict(type="message", label=send[:20], text="/" + row["chinese"]), flex=1))
+        footer[-1].update(height="48px")
     else:
-        footer.append(nav("Bahasa Indonesia" if lang == "zh" else "中文", "cmd:" + row["key"], "id" if lang == "zh" else "zh"))
+        footer.append(_switch(lang, "cmd:" + row["key"]))
     return bubble(row["category"], "/" + row["chinese"] if lang == "zh" else "/" + row["english"],
-                  (zh if lang == "zh" else idn) + "  ·  " + ("指令說明" if lang == "zh" else "Detail perintah"), body, footer)
+                  zh if lang == "zh" else idn, [ui.box(body, paddingAll="8px")], footer, assets)
 
 
-def build_help(primary_lang="zh", is_admin=False, topic=""):
+def build_help(primary_lang="zh", is_admin=False, topic="", assets=""):
     lang = "id" if primary_lang == "id" else "zh"
     topic = str(topic or "").strip().lstrip("/").casefold()
     detail = topic.startswith("cmd:")
@@ -271,26 +290,25 @@ def build_help(primary_lang="zh", is_admin=False, topic=""):
     if topic in BY_KEY and (detail or topic not in CATEGORIES):
         rows = [r for r in visible if r["key"] == topic]
         if rows:
-            pages = [_detail_bubble(rows[0], lang)]
+            pages = [_detail_bubble(rows[0], lang, assets)]
     elif topic in CATEGORIES:
-        pages = _category_bubbles(topic, [r for r in visible if r["category"] == topic], lang)
+        pages = _category_bubbles(topic, [r for r in visible if r["category"] == topic], lang, assets)
     if not pages:
-        popular = [BY_KEY[k] for k in POPULAR if BY_KEY[k] in visible][:7]
-        body = [command_row(r, lang, "popular") for r in popular]
-        body.append(txt("指令可用英文或中文，例如 /ack = /確認；直接傳訊息即可翻譯。" if lang == "zh"
-                        else "Perintah bisa Inggris atau Mandarin (/ack = /確認). Kirim pesan untuk menerjemahkan.", "xxs", "#647689", margin="sm"))
-        pages.append(bubble("popular", "常用指令" if lang == "zh" else "Sering dipakai", "點指令看用法 · 向右滑看分類" if lang == "zh" else "Ketuk untuk detail · geser untuk kategori", body,
-                            [nav("Bahasa Indonesia" if lang == "zh" else "中文說明", "", "id" if lang == "zh" else "zh")]))
+        others = []
         for key in CATEGORIES:
             rows = [r for r in visible if r["category"] == key]
             if key in GUIDES or rows:
-                pages.extend(_category_bubbles(key, rows, lang))
+                others.extend(_category_bubbles(key, rows, lang, assets, alone=False))
+        # LINE rejects a Flex message whose JSON exceeds 50 KB (silent "no
+        # reply" in the chat). The most-used page repeats rows listed later,
+        # so it is the one that gives way when an administrator sees them all.
+        popular = [BY_KEY[k] for k in POPULAR if BY_KEY[k] in visible]
+        while True:
+            pages = ([_popular_bubble(popular, lang, assets)] if popular else []) + others
+            if not popular or ui.fits({"type": "carousel", "contents": pages}):
+                break
+            popular = popular[:-1] if len(popular) > 3 else []
     carousel = {"type": "carousel", "contents": pages[:10]}
-    # LINE rejects a Flex message whose JSON exceeds 50 KB (silent "no reply"
-    # in the chat). Drop the duplicate "most used" bubble first, then trim
-    # from the end, rather than ever sending an oversize message.
-    import json as _json
-    while len(_json.dumps(carousel, ensure_ascii=False).encode("utf-8")) > 46_000 and len(carousel["contents"]) > 1:
-        carousel["contents"].pop(0 if not topic and len(carousel["contents"]) > 1 and
-                                 carousel["contents"][0]["header"]["contents"][0]["text"].startswith(ICON["popular"]) else -1)
-    return "翻譯小助手使用說明 / Panduan perintah", carousel
+    while not ui.fits(carousel) and len(carousel["contents"]) > 1:
+        carousel["contents"].pop()
+    return "使用說明 / Panduan perintah", carousel

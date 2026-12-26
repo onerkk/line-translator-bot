@@ -3,6 +3,7 @@ import json
 
 from linebot.v3.messaging import FlexContainer
 
+import line_card_design
 import line_command_catalog as catalog
 
 
@@ -25,7 +26,7 @@ def test_menu_shows_every_visible_command_without_a_second_tap():
     for row in catalog.COMMANDS:
         shown = ("/" + row["english"] + "  /" + row["chinese"]) in texts
         assert shown == (not row["admin"]), row["key"]
-    assert data["contents"][0]["header"]["contents"][0]["text"].endswith("常用指令")
+    assert "常用指令" in line_card_design.words(data["contents"][0]["header"])
     assert len(data["contents"]) <= 12
 
 

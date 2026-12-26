@@ -36,11 +36,10 @@ ROUTINE_ID = [
 
 
 def _expect_risk_tier(source):
-    """2026-10-20 policy: operational risk raises reasoning effort on the routine
-    tier (Haiku 5.5 / GPT-6 Luna adaptive thinking) instead of paying the 20x
-    quality-tier price; only length ≥ model_threshold selects the quality model."""
-    assert app.pick_model(source) == ai_provider.DEFAULT_OPENAI_MODEL
-    assert app._tl.translation_effort_boost is True
+    """2026-12-26 policy: a sentence that is hard to translate goes to the factory
+    model (GPT-6.1 Terra, half of Sol's price); only length ≥ model_threshold
+    selects the notice model."""
+    assert app.pick_model(source) == ai_provider.DEFAULT_OPENAI_FACTORY_MODEL
 
 
 @pytest.mark.parametrize("source", ROUTINE_ID)
@@ -57,7 +56,7 @@ def test_indonesian_prose_does_not_pay_for_fictitious_equipment_codes(source):
     "Dilarang mencampur material, segera hentikan mesin.",
     "1.確認標籤。\n2.核對重量。\n3.確認包裝。\n4.交接班。",
 ])
-def test_real_data_and_high_risk_instructions_raise_effort_on_routine_tier(source):
+def test_real_data_and_high_risk_instructions_use_the_factory_model(source):
     _expect_risk_tier(source)
 
 
@@ -123,7 +122,6 @@ def test_pmi_state_reaches_real_provider_and_delivery_validation(source, good, b
     assert app._final_delivery_guard(source, good, "zh", "id") == good
     assert app._final_delivery_guard(source, bad, "zh", "id")
     assert app._delivery_validation_issues(source, bad, "zh", "id")
-    assert app.pick_model(source) == ai_provider.DEFAULT_OPENAI_MODEL
 
 
 def test_pmi_state_is_not_borrowed_from_packaging_or_another_machine():
@@ -168,8 +166,9 @@ def test_less_prompt_bulk_does_not_drop_actual_contract_or_source(monkeypatch):
     assert sent
     prompt = str(sent[0]["messages"])
     assert source in prompt
-    assert "runtime semantic contract" in prompt and "Preserve @mentions" in prompt
-    assert "3800" not in prompt and "BF2" not in prompt
+    assert "<how_to_read>" in prompt and "Copy exactly, never translate or drop: @mentions" in prompt
+    brief = sent[0]["messages"][-1]["content"]      # the handbook lists every machine
+    assert "3800" not in brief and "BF2" not in brief
     assert sent[0]["translation_max_generations"] == 1
 
 

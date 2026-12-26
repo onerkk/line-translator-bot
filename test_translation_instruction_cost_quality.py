@@ -197,7 +197,7 @@ def test_transport_failures_also_have_a_shared_limit(offline_transport, monkeypa
         with pytest.raises(RuntimeError, match="already attempted"):
             ai_provider.chat_complete(model="test", messages=[{"role":"user","content":"text"}])
     run()
-    assert len(calls) == 1
+    assert len(calls) == 2      # the first route and, because nothing came back, one other
 
 
 def test_concurrent_requests_and_exceptions_do_not_share_budgets(offline_transport, monkeypatch):
@@ -241,6 +241,7 @@ def test_known_terminology_is_not_an_automatic_model_upgrade(monkeypatch):
     app._tl.semantic_contract = app.build_translation_semantic_contract(source, "zh", "id")
     assert app._tl.semantic_contract["has_risk"]
     assert app.pick_model(source) == ai_provider.DEFAULT_OPENAI_MODEL
+    # A long notice goes to the strongest model.
     assert app.pick_model(SOURCE) == ai_provider.DEFAULT_OPENAI_UPGRADE_MODEL
 
 
@@ -281,8 +282,7 @@ def test_public_pipeline_repairs_notice_in_two_generations_and_keeps_it_cacheabl
     assert len(calls) == 1
     assert cached == []
     primary_prompt = "\n".join(str(m["content"]) for m in calls[0]["messages"])
-    assert "庫存" in primary_prompt and "jangan sampai stok sulit berkurang" in primary_prompt
-    assert "班別不是學校班級" in primary_prompt
+    assert "班 shift" in primary_prompt and "<message>" in primary_prompt
     assert "Current source changes" not in primary_prompt
 
 

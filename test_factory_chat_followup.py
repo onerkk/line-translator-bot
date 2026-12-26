@@ -165,8 +165,7 @@ def test_clothing_notice_keeps_options_and_conditional_timing(offline_transport,
     monkeypatch.setattr(ai_provider, "_dispatch_provider", lambda *a, **k: calls.append(k) or response(old))
     assert app.translate_openai(source, "zh", "id") == fixed
     assert len(calls) == 1
-    prompt = str(calls[0]["messages"])
-    assert "sirkulasi udara" in prompt and "penambahan perekat velcro" in prompt
+    assert "sirkulasi udaranya baik" in str(calls[0]["messages"])
     assert app._final_delivery_guard(source, old, "zh", "id") == fixed
     assert wording.repair(source, fixed, "zh", "id") == fixed
     assert wording.repair("工作服要薄涼\n請加魔鬼氈", old, "zh", "id") == old

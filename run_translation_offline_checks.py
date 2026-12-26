@@ -95,7 +95,8 @@ def _offline_environment(directory):
     import os
     from pathlib import Path
     for key in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY",
-                "GOOGLE_TRANSLATE_API_KEY", "UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN"):
+                "GOOGLE_TRANSLATE_API_KEY", "UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN",
+                "GITHUB_TOKEN"):
         os.environ[key] = ""
     os.environ.update(LINE_CHANNEL_SECRET="offline-cp-probe", LINE_CHANNEL_ACCESS_TOKEN="offline-cp-probe",
                       REQUIRE_CLOUD_SETTINGS="0", REMINDERS_WORKER_ENABLED="0", LINE_FACTORY_STORE="sqlite")

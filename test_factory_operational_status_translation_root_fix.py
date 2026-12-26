@@ -8,7 +8,7 @@ import factory_message_semantics as message_semantics
 import factory_quantity_semantics as quantity_semantics
 import factory_semantic_audit as semantic_audit
 import factory_translation_guard as guard
-import prompt_optimizer
+import translation_brief
 import translation_quality_gate as quality_gate
 
 
@@ -66,20 +66,6 @@ class FactoryOperationalStatusTranslationRootFixTests(unittest.TestCase):
         self.assertIn(
             "factory_semantic_audit:erp_release_mistranslated_as_physical_material",
             issues,
-        )
-
-        prompt_rules = prompt_optimizer._matching_historical_rules(
-            ERP_SOURCE, "zh>id", limit=10
-        )
-        self.assertTrue(any("[erp-data-status-ol]" in rule for rule in prompt_rules))
-        self.assertFalse(any("[factory-material]" in rule for rule in prompt_rules))
-        self.assertTrue(
-            any(
-                "[factory-material]" in rule
-                for rule in prompt_optimizer._matching_historical_rules(
-                    "來料已到", "zh>id", limit=10
-                )
-            )
         )
 
     def test_erp_frame_composes_with_aspect_and_never_drops_extra_clauses(self):
@@ -271,8 +257,8 @@ class FactoryOperationalStatusTranslationRootFixTests(unittest.TestCase):
         glossary = json.loads((ROOT / "glossary_data.json").read_text(encoding="utf-8"))
         terminology = factory_terminology.build_translation_prompt(
             "發料後取消夜間點名", glossary, "zh", "id")
-        runtime_prompt, _ = prompt_optimizer.compile_request_prompt(
-            "發料後取消夜間點名", "zh", "id", terminology_prompt=terminology)
+        runtime_prompt = "".join(translation_brief.compose("發料後取消夜間點名", "zh", "id", glossary=glossary))
+        self.assertIn("pengecekan kehadiran", terminology)
         self.assertIn("mengubah status data menjadi OL", runtime_prompt)
         self.assertNotIn("點名=ada pengawas yang datang", app_source)
         self.assertIn("pengecekan kehadiran", runtime_prompt)

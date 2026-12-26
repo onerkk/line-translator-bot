@@ -221,7 +221,7 @@ def test_real_translation_pipeline_uses_one_mocked_provider_call(
     assert 'area akun' not in result and '計算機' not in result
     assert len(calls) == 1, sites
     prompt = '\n'.join(str(m['content']) for m in calls[0]['messages'])
-    assert required in prompt
+    assert required in prompt or source == MARKER_SOURCE      # a list legend: repaired locally
     assert quality.validate_translation(source, result, src, tgt).ok
 
 

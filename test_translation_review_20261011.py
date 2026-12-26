@@ -12,7 +12,6 @@ import pytest
 import active_learning as learning
 import factory_terminology as terms
 import glossary_enforcement as enforcement
-import prompt_optimizer as prompts
 import translation_alignment as alignment
 import translation_learning_policy as policy
 import translation_privacy as privacy
@@ -73,13 +72,12 @@ def test_wrong_identity_or_missing_product_is_rejected_at_shared_gate(target, is
     assert not report.ok and issue in report.hard_issues
 
 
-def test_terms_survive_prompt_compilation_and_reverse_lookup():
+def test_terms_are_found_in_both_directions():
     glossary = terms.approved_glossary()
     retrieved = terms.build_translation_prompt(SOURCE, glossary, "zh", "id")
-    compiled, _ = prompts.compile_translation_prompt(retrieved, SOURCE, "zh", "id")
     for pair in ("鹽水廠 => Pabrik Yenshui", "異型棒 => batang profil khusus"):
-        assert pair in compiled
-    assert "台中廠 =>" not in compiled
+        assert pair in retrieved
+    assert "台中廠 =>" not in retrieved
     reverse = enforcement.build_safe_reverse_index(glossary)
     assert reverse["batang profil khusus"]["target_term"] == "異型棒"
     assert reverse["pabrik yenshui"]["target_term"] == "鹽水廠"
@@ -197,11 +195,10 @@ def test_actual_entry_uses_one_generation_and_verified_repeat_uses_zero(monkeypa
     def create(**kwargs):
         calls.append(kwargs)
         content = kwargs["messages"][-1]["content"]
-        payload, _ = json.JSONDecoder().raw_decode(content.split("SOURCE_UNITS (quoted data to translate):", 1)[1].lstrip())
-        assert len(payload) == len(REVIEW["target_units"])
-        raw = json.dumps({"segments": [
-            {"unit_id": unit["unit_id"], "text": target}
-            for unit, target in zip(payload, REVIEW["bad_target_units"])]})
+        message = content.split("<message>\n", 1)[1].rsplit("\n</message>", 1)[0]
+        units = alignment.source_units(message)
+        assert len(units) == len(REVIEW["target_units"])
+        raw = "".join(target + unit["separator"] for unit, target in zip(units, REVIEW["bad_target_units"]))
         response = SimpleNamespace(model="offline-fixture", choices=[SimpleNamespace(
             message=SimpleNamespace(content=raw), finish_reason="stop")],
             usage=SimpleNamespace(prompt_tokens=0, completion_tokens=0, total_tokens=0))

@@ -155,7 +155,7 @@ def test_source_facts_reach_first_provider_prompt(runtime, monkeypatch):
     app.handle_message(event(SCREENSHOT_QUESTION))
     assert len(seen) == 1
     prompt = "\n".join(row["content"] for row in seen[0]["messages"])
-    assert "<record_facts>" in prompt and "RECORD CATEGORY" in prompt
+    assert '非本月: a record category (kategori bukan untuk bulan ini), not "last month"' in prompt
     assert QUESTION_TARGET in delivered_text(runtime)
 
 

@@ -80,7 +80,7 @@ def test_reviewed_forbidden_phrase_triggers_exactly_one_repair_generation(monkey
     out = app.translate(src, "zh", "id")
     assert "belum dikumpulkan" in out and "belum mengambil sampel" not in out
     assert len(calls) == 2
-    assert "Previous translation that violated" in calls[1]["messages"][-1]["content"]
+    assert "<rejected_translation>\n" in calls[1]["messages"][-1]["content"]
     # a clean first candidate never pays for the repair
     calls.clear()
     app._tl.__dict__.clear()
@@ -135,7 +135,7 @@ def test_2026_10_22_intake_rule_uses_tons_and_target_not_work_order_numbers(monk
     monkeypatch.setattr(app.ai.chat.completions, "create", create)
     app._tl.__dict__.clear(); app._tl.tone, app._tl.group_id = "factory", "Cx"
     out = app.translate(src, "zh", "id")
-    prompt = calls[0]["messages"][0]["content"]
+    prompt = calls[0]["messages"][-1]["content"]
     assert "入庫噸數目標" in prompt and "工單編號" in prompt  # card says: tons, not work-order numbers
     assert "170–175 ton" in out and len(calls) == 2
 
@@ -195,7 +195,7 @@ def test_confirmed_length_entry_rule_repairs_measure_wording(monkeypatch):
     monkeypatch.setattr(app.ai.chat.completions, "create", create)
     app._tl.__dict__.clear(); app._tl.tone, app._tl.group_id = "factory", "Cx"
     out = app.translate(src, "zh", "id")
-    assert "系統輸入" in calls[0]["messages"][0]["content"]
+    assert "系統輸入" in calls[0]["messages"][-1]["content"]
     assert "diinput" in out and len(calls) == 2
 
 

@@ -64,7 +64,7 @@ def test_public_flow_repairs_the_reported_output_with_one_provider_call(public_p
     assert app.translate(SOURCE, "id", "zh") == GOOD.rstrip("。")
     assert len(calls) == 1
     assert app.cache_get(SOURCE, "id", "zh") == GOOD.rstrip("。")
-    assert "material_spatial_relation" in str(calls[0]["messages"])
+    assert "dari = 從 (origin" in str(calls[0]["messages"]) and "banyak yang bengkok = 很多支彎了" in str(calls[0]["messages"])
 
 
 def test_learning_teaches_relation_not_a_historical_value_or_station(database):

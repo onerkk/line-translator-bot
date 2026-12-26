@@ -197,23 +197,29 @@ def test_shared_guard_rejects_historical_screenshot_candidate():
     assert not app.translation_satisfies_semantic_contract(contract, SCREENSHOT_TARGET)[0]
 
 
+LONG_SOURCE = SOURCE + "\n1.請確認標籤。\n2.請核對重量。\n3.請清掃地面。"
+LONG_TARGET_UNITS = [*TARGET_UNITS, "1. Tolong pastikan labelnya.", "2. Tolong cocokkan beratnya.", "3. Tolong sapu lantainya."]
+
+
 def test_runtime_requests_and_renders_one_aligned_generation(monkeypatch):
+    """A long notice comes back sentence by sentence, so a missing one is detected."""
     import app
     calls = []
     def create(**kwargs):
         calls.append(kwargs)
-        source_units = json.loads(kwargs["messages"][-1]["content"].split("SOURCE_UNITS (quoted data to translate):\n")[-1].split("\n\n", 1)[0])
-        assert len(source_units) == 2
+        source_units, _ = json.JSONDecoder().raw_decode(
+            kwargs["messages"][-1]["content"].split("SOURCE_UNITS (quoted data to translate):\n")[-1])
+        assert len(source_units) == 5
         targets = [text.replace("@All", "__MENTION_0__") if "__MENTION_0__" in source_units[0]["source"] else text
-                   for text in TARGET_UNITS]
+                   for text in LONG_TARGET_UNITS]
         return response(json.dumps({"segments": [{"unit_id": u["unit_id"], "text": text}
             for u, text in zip(source_units, targets)]}, ensure_ascii=False))
     monkeypatch.setattr(app.ai.chat.completions, "create", create)
     monkeypatch.setattr(app._tl, "group_id", "alignment-offline", raising=False)
     monkeypatch.setattr(app._tl, "disable_tone_emoji", True, raising=False)
     monkeypatch.setattr(app, "_translation_provider_preference", lambda *_a: ["openai"])
-    target = app.translate_openai(SOURCE, "zh", "id")
-    assert target and "setingkat Wakil Direktur" in target and "dua stasiun" in target
+    target = app.translate_openai(LONG_SOURCE, "zh", "id")
+    assert target and "setingkat Wakil Direktur" in target and "dua stasiun" in target and "sapu lantainya" in target
     assert "segments" not in target and "unit_id" not in target
     assert len(calls) == 1
     assert calls[0]["structured_name"] == "source_aligned_translation"
@@ -225,9 +231,17 @@ def test_empty_aligned_output_cannot_become_a_mention_only_reply(monkeypatch):
     import app
     calls = []
     monkeypatch.setattr(app.ai.chat.completions, "create", lambda **kw: calls.append(kw) or response('{"segments":[]}'))
-    result = app.translate_openai(SOURCE, "zh", "id")
+    result = app.translate_openai(LONG_SOURCE, "zh", "id")
     assert result is None and len(calls) == 1
     assert app._tl.translation_alignment_issues
+
+
+def test_ordinary_message_is_plain_text_without_a_schema(monkeypatch):
+    import app
+    calls = []
+    monkeypatch.setattr(app.ai.chat.completions, "create", lambda **kw: calls.append(kw) or response("\n".join(TARGET_UNITS)))
+    assert app.translate_openai(SOURCE, "zh", "id")
+    assert "structured_schema" not in calls[0] and "SOURCE_UNITS" not in str(calls[0]["messages"])
 
 
 def test_force_cache_write_still_requires_valid_alignment(monkeypatch):

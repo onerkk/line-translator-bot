@@ -1,4 +1,5 @@
 """Masked names keep their entity kind (2026-12-10 佳東 customer screenshot)."""
+import translation_brief
 import translation_privacy as tp
 
 
@@ -11,10 +12,9 @@ def test_customer_placeholder_carries_kind():
     )
     (placeholder,) = env.mapping
     assert env.categories[placeholder] == "customer_name"
-    note = tp.provider_instruction(env)
-    assert placeholder + ": customer company name" in note
-    assert "grammatical role" in note
-    assert "佳東" not in note
+    # The provider sees a readable token that says it is a customer.
+    assert translation_brief.readable_tokens(env)[placeholder] == "[Customer1]"
+    assert "佳東" not in env.masked
 
 
 def test_unknown_literal_defaults_to_generic_name():

@@ -220,12 +220,9 @@ def test_real_entry_restores_name_and_normalizes_each_source_owned_unit(monkeypa
     def create(**kwargs):
         calls.append(kwargs)
         content = kwargs["messages"][-1]["content"]
-        payload, _ = json.JSONDecoder().raw_decode(content.split("SOURCE_UNITS (quoted data to translate):", 1)[1].lstrip())
-        name = re.search(r"__QG_KEEP_\d{3}_[0-9A-F]{8}__", payload[0]["source"]).group()
-        raw = json.dumps({"segments": [
-            {"unit_id": payload[0]["unit_id"], "text": "Kepala Teknisi " + name + " memeriksa work order."},
-            {"unit_id": payload[1]["unit_id"], "text": "Kepala divisi memeriksa pengemasan."}]})
-        result = response(raw)
+        assert "蔣" not in content
+        name = re.search(r"\[Person\d+\]", content.split("<message>", 1)[1]).group()
+        result = response("Kepala Teknisi " + name + " memeriksa work order.\n\nKepala divisi memeriksa pengemasan.")
         valid, reason = kwargs["response_validator"](result, "fixture")
         assert valid, reason
         return result

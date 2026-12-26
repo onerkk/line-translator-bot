@@ -65,9 +65,10 @@ def test_recovery_can_use_unspent_reply_when_push_is_unavailable(runtime, offlin
     assert queue.get(key)["payload"]["source_text"] == message.message.text
     assert queue.get(key)["status"] == "failed"
     assert not queue.claim_job(key, owner="recovery")
-    assert len(calls) == 1
+    # Two routes were asked once each; a redelivery never starts a third request.
+    assert len(calls) == 2 and calls[0] != calls[1]
     app.handle_message(message)
-    assert len(calls) == 1 and runtime.sends == []
+    assert len(calls) == 2 and runtime.sends == []
 
 
 def run_pending(key):
@@ -171,7 +172,7 @@ def test_signed_webhook_outage_redelivery_and_worker_recovery(runtime, offline_t
     body, signature = signed("1234", "幫忙今日點檢", redelivery=True)
     again = client.post("/callback", data=body, headers={"X-Line-Signature": signature})
     assert again.status_code == 200
-    assert calls == ["anthropic"]
+    assert calls == ["anthropic", "openai"]
     assert queue.get("Ctest:1234")["status"] == "failed"
     assert queue.pending_count() == 0
 

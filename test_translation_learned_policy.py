@@ -236,17 +236,6 @@ def test_learning_prompt_is_bounded_and_contains_no_untrusted_code():
     assert not policy.build_prompt(snapshot, max_chars=10)
 
 
-def test_compiler_preserves_learned_policy_exactly_once(database):
-    import app
-    import prompt_optimizer
-    observe()
-    contract = {'learned_policy': learning.prepare_translation(SOURCE, 'zh', 'id', 'G1')}
-    block = app.build_translation_semantic_contract_prompt(contract)
-    compiled, _ = prompt_optimizer.compile_translation_prompt(block, SOURCE, 'zh', 'id', max_chars=3000)
-    assert compiled.count('<learned_translation_policy>') == 1
-    assert 'physical warehouse' in compiled
-
-
 def test_provider_rejection_is_retained_for_learning_and_bounded(monkeypatch):
     import app
     monkeypatch.setattr(app._tl, 'learning_rejections', [], raising=False)
@@ -300,7 +289,9 @@ def test_real_public_flow_learns_from_failover_then_uses_one_call_for_unseen_wor
     assert app.translate(second_source, 'zh', 'id') == second_good
     assert len(calls) == 2  # one new generation, not a mandatory second review
     actual_prompt = '\n'.join(str(m['content']) for m in calls[-1]['messages'])
-    assert actual_prompt.count('<learned_translation_policy>') == 1
+    # The advice belongs to the mistake this group corrected, and appears once.
+    lessons = learning.learning_policy.advice(learning.prepare_translation(second_source, 'zh', 'id', 'G1'))
+    assert lessons and all(actual_prompt.count(line) == 1 for line in lessons)
     assert BAD not in actual_prompt
     assert app.translate(second_source, 'zh', 'id') == second_good
     assert len(calls) == 2  # same validated source uses the existing exact cache
@@ -356,10 +347,10 @@ def test_short_polite_check_keeps_one_call_and_receives_pragmatic_guidance(publi
     monkeypatch.setattr(ai_provider, '_dispatch_provider', lambda *_a, **kw: calls.append(kw) or response(target))
     assert public_pipeline.translate('支數少的稍微確認一下', 'zh', 'id') == target
     assert len(calls) == 1
-    assert 'softens a request' in '\n'.join(str(m['content']) for m in calls[0]['messages'])
+    assert 'only soften a request' in '\n'.join(str(m['content']) for m in calls[0]['messages'])
 
 
-def test_unresolved_diagnostics_improve_first_prompt_without_an_extra_api(public_pipeline, monkeypatch):
+def test_unresolved_diagnostics_never_leak_into_the_next_request(public_pipeline, monkeypatch):
     app, calls = public_pipeline, []
     import ai_provider
     observe(good=BAD, reviewed=False, cacheable=False, path='local_quality_advisory')
@@ -369,6 +360,4 @@ def test_unresolved_diagnostics_improve_first_prompt_without_an_extra_api(public
     assert app.translate(SOURCE, 'zh', 'id') == GOOD
     assert len(calls) == 1
     prompt = '\n'.join(str(m['content']) for m in calls[0]['messages'])
-    assert prompt.count('<continuous_learning_risk>') == 1
-    assert 'inventory_entry_record_missing' in prompt
-    assert BAD not in prompt
+    assert 'inventory_entry_record_missing' not in prompt and BAD not in prompt

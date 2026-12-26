@@ -24,8 +24,15 @@ for _env_name, _file_name in (
     ("ACTIVE_LEARNING_DB_PATH", "active_learning.db"),
     ("TRANSLATION_RETRY_DB_PATH", "translation_retry_queue.db"),
     ("LINE_FACTORY_DB_PATH", "line_factory.db"),
+    ("BOT_SETTINGS_CACHE_FILE", "bot_settings.json"),
 ):
     os.environ.setdefault(_env_name, os.path.join(_OFFLINE_ARTIFACT_DIR, _file_name))
+# With a GitHub or Upstash token in the shell, importing app.py reads the live
+# bot settings and save_settings() can write test data back over them.
+for _env_name in ("GITHUB_TOKEN", "UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN",
+                  "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY",
+                  "GOOGLE_TRANSLATE_API_KEY"):
+    os.environ[_env_name] = ""
 
 
 def wait_for_webhooks(timeout=5):

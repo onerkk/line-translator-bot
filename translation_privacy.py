@@ -254,29 +254,6 @@ def mask_known_literals(text: str, envelope: PrivacyEnvelope) -> str:
     return result
 
 
-def provider_instruction(envelope: PrivacyEnvelope) -> str:
-    if not envelope.mapping:
-        return ""
-    placeholders = "\n".join(
-        f"- {value}: "
-        + NAME_KIND_DESCRIPTIONS.get(
-            envelope.categories.get(value, ""), "private value"
-        )
-        for value in envelope.mapping
-    )
-    return (
-        "<sensitive_data_placeholders>\n"
-        "The server masked private values before this request. Copy every placeholder "
-        "exactly wherever it appears; never translate, omit, expand, guess or explain it. "
-        "Each placeholder stands for the kind of value listed beside it: build the "
-        "sentence so the placeholder keeps the same grammatical role it has in the "
-        "source (subject, object, owner), never detached at the start or end. "
-        "The server will restore the private values locally after translation.\n"
-        + placeholders
-        + "\n</sensitive_data_placeholders>"
-    )
-
-
 def privacy_summary(envelope: PrivacyEnvelope) -> Dict[str, object]:
     counts: Dict[str, int] = {}
     for category in envelope.categories.values():

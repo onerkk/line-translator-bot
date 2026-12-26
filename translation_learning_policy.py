@@ -250,6 +250,16 @@ def select(conn, source, src, tgt, group, policy):
                      for r in rules], 'build': BUILD_ID}
 
 
+def advice(snapshot, limit=2):
+    """The checks this group's own corrected mistakes ask for, most relevant first."""
+    chosen = []
+    for rule in (snapshot or {}).get('rules', []):
+        text = _ADVICE.get(rule.get('category'))
+        if text and text not in chosen:
+            chosen.append(text)
+    return chosen[:limit]
+
+
 def build_prompt(snapshot, max_chars=1200):
     start = '<learned_translation_policy>\n'
     end = '\n</learned_translation_policy>'

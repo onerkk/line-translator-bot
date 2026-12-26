@@ -34,14 +34,13 @@ class _FakeReviewClient:
 
 class TranslationCpValueRootFixTests(unittest.TestCase):
     def test_balanced_model_tiers_keep_sol_out_of_normal_spend(self):
-        # 2026-10-20: GPT-6 Luna ($0.10/$0.50) routine, GPT-6.1 Sol ($2/$10) only for long notices;
-        # Astra ($10/$50) never a default.
+        # 2026-12-26: GPT-6 Luna ($0.10/$0.50) for ordinary sentences, GPT-6.1 Terra ($1/$5)
+        # for hard ones, GPT-6.2 Sol ($2/$10) only for long notices; Astra never a default.
         self.assertEqual(ai_provider.DEFAULT_OPENAI_MODEL, "gpt-6-luna")
-        self.assertEqual(ai_provider.DEFAULT_OPENAI_UPGRADE_MODEL, "gpt-6.1-sol")
-        self.assertNotEqual(ai_provider.DEFAULT_OPENAI_MODEL, "gpt-6-astra")
-        self.assertNotEqual(ai_provider.DEFAULT_OPENAI_UPGRADE_MODEL, "gpt-6-astra")
+        self.assertEqual(ai_provider.DEFAULT_OPENAI_FACTORY_MODEL, "gpt-6.1-terra")
+        self.assertEqual(ai_provider.DEFAULT_OPENAI_UPGRADE_MODEL, "gpt-6.2-sol")
 
-    def test_cost_dashboard_uses_current_56_tier_prices(self):
+    def test_cost_dashboard_uses_current_tier_prices(self):
         source = (ROOT / "app.py").read_text(encoding="utf-8")
         tree = ast.parse(source)
         price_table = None
@@ -56,11 +55,12 @@ class TranslationCpValueRootFixTests(unittest.TestCase):
                 price_table = ast.literal_eval(node.value)
                 break
         self.assertIsNotNone(price_table)
-        self.assertEqual(price_table["gpt-5.6-luna"], (0.20, 1.20))
-        self.assertEqual(price_table["gpt-5.6-terra"], (2.00, 12.00))
-        self.assertEqual(price_table["gpt-5.6-sol"], (4.00, 20.00))
-        self.assertIn("Luna($0.20/$1.20", source)
-        self.assertIn("Terra($2/$12", source)
+        # https://developers.openai.com/api/docs/pricing, read 2026-12-26
+        self.assertEqual(price_table["gpt-6-luna"], (0.10, 0.50))
+        self.assertEqual(price_table["gpt-6.1-terra"], (1.00, 5.00))
+        self.assertEqual(price_table["gpt-6.2-sol"], (2.00, 10.00))
+        self.assertIn("GPT-6.1 Terra（$1/$5", source)
+        self.assertIn("GPT-6.2 Sol（$2/$10", source)
 
     def test_adaptive_policy_keeps_clean_routine_text_single_call(self):
         with mock.patch.dict(os.environ, {}, clear=False):

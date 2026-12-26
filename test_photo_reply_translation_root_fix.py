@@ -3,7 +3,6 @@ from __future__ import annotations
 import importlib
 
 import factory_translation_policy as policy
-import prompt_optimizer
 import translation_quality_gate as qg
 import translation_retry_queue as retry_queue
 
@@ -81,8 +80,6 @@ def test_control_rule_is_compositional_not_bound_to_one_complete_sentence():
 
     assert "HOLD LOT 7" in literals
     assert "N" in literals
-    rules = prompt_optimizer._matching_historical_rules(variant, "id>zh", limit=10)
-    assert any("work-order-control-label-conflict" in rule for rule in rules)
     prompt = policy.build_prompt(variant, "id", "zh")
     assert "quoted control label" in prompt
     assert "single-letter flag" in prompt

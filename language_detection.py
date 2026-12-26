@@ -266,23 +266,6 @@ def analyze_code_switching(
     }
 
 
-def code_switching_instruction(profile: Dict[str, Any]) -> str:
-    """Build a compact provider instruction; returns empty for normal text."""
-    if not isinstance(profile, dict) or not profile.get("is_mixed"):
-        return ""
-    languages = ", ".join(str(item) for item in profile.get("languages", []) if item)
-    return (
-        "<code_switching>\n"
-        "The source intentionally mixes natural-language spans"
-        + (" (detected: " + languages + ")" if languages else "")
-        + ". Translate every natural-language span into the requested target language, "
-        "including a secondary-language span. Preserve only names, technical codes, "
-        "approved factory terms and placeholders; do not leave ordinary secondary-language "
-        "instructions untranslated. Use one coherent target-language message.\n"
-        "</code_switching>"
-    )
-
-
 def _classify_latin(text: str) -> tuple:
     """Latin-based 語言細分:印尼 / 英文 / 越南
     

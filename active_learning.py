@@ -17,6 +17,7 @@ failure mode where a model treats its own earlier output as truth.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import hashlib
 import json
 import logging
@@ -93,6 +94,37 @@ def _connect(timeout: float = 10.0) -> sqlite3.Connection:
     conn = sqlite3.connect(AL_DB_PATH, timeout=timeout, factory=_ClosingConnection)
     conn.row_factory = sqlite3.Row
     return conn
+
+
+_reader_local = threading.local()
+
+
+@contextmanager
+def _reader():
+    """A kept-open connection for the lookups every translation makes.
+
+    Opening and closing the store cost more than the query itself. Each thread
+    owns one connection; it is replaced when the file, the path or the process
+    changed, and dropped after any error.
+    """
+    if not AL_DB_PATH:
+        raise RuntimeError("active_learning database path is not initialized")
+    stat = os.stat(AL_DB_PATH)
+    key = (os.getpid(), AL_DB_PATH, stat.st_dev, stat.st_ino)
+    conn = getattr(_reader_local, "conn", None)
+    if conn is None or getattr(_reader_local, "key", None) != key:
+        if conn is not None:
+            conn.close()
+        conn = sqlite3.connect(AL_DB_PATH, timeout=0.05)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA query_only=ON")       # A write here would never be committed.
+        _reader_local.conn, _reader_local.key = conn, key
+    try:
+        yield conn
+    except Exception:
+        _reader_local.conn = None
+        conn.close()
+        raise
 
 
 def _lang(value: Any) -> str:
@@ -1179,7 +1211,7 @@ def assess_review_risk(
     scope = str(group_id or "")
     recovered_issues = {}
     try:
-        with _connect(timeout=0.05) as conn:
+        with _reader() as conn:
             if scope:
                 rows = conn.execute(
                     """
@@ -1298,7 +1330,7 @@ def prepare_translation(source, src, tgt, group_id=None):
         if not _init_done:
             init()
         try:
-            with _connect(timeout=0.05) as conn:
+            with _reader() as conn:
                 return learning_policy.select(conn, source, _lang(src), _lang(tgt),
                                               str(group_id or ''), _validator_fingerprint())
         except Exception as exc:

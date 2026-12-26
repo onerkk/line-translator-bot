@@ -7,10 +7,10 @@ the complete matching packaging method in the packaging section of one card.
 
 from __future__ import annotations
 
-import json
 import re
 import unicodedata
 
+import line_card_design as ui
 from packaging_lookup import normalize_code
 from work_order_query import (
     _PACKAGING_DETAIL_ID, _PACKAGING_SHORT_ID, _PAINT_CODES,
@@ -18,12 +18,13 @@ from work_order_query import (
 )
 
 
-INK = "#F5FAFC"
-MUTED = "#AEC7D0"
-TEAL = "#7BE2D3"
-AMBER = "#F4C177"
-BODY_BG = "#132737"
-PANEL_BG = "#1B3949"
+INK, MUTED, TEAL, AMBER = ui.INK, ui.MUTED, ui.TEAL, ui.AMBER
+
+# Approximate screen colours for the paint rack; the code stays authoritative.
+SWATCHES = {
+    "土藍": "#46708C", "紅": "#D3202B", "白": "#FFFFFF", "黃": "#F5C400", "黑": "#17181C", "桃紅": "#E83F86",
+    "橘紅": "#F05A28", "青": "#169C9C", "葉綠": "#3C9A36", "紫羅蘭": "#7440B2", "黃綠": "#A3C725",
+}
 
 
 def _clean(value, limit=180, *, multiline=False):
@@ -49,21 +50,70 @@ def _text(value, *, size="sm", color=INK, weight="regular", margin=None):
     return out
 
 
-def _box(contents, *, margin=None, **styles):
-    out = {"type": "box", "layout": "vertical", "contents": contents}
-    if margin:
-        out["margin"] = margin
-    out.update(styles)
-    return out
+def _two_lines(node, size="16px"):
+    """"中文 / Indonesia" becomes one line per language, each easy to find;
+    a pair of short words shares a line."""
+    lines = []
+    for text in node["text"].split("\n"):
+        chinese, slash, indonesian = text.partition(" / ")
+        if slash and len(chinese) * 2 + len(indonesian) <= 26:
+            pair = ui.txt("", size, node["color"], margin="2px" if lines else "none")
+            del pair["text"]
+            pair["contents"] = [
+                {"type": "span", "text": chinese.strip(), "weight": "bold"},
+                {"type": "span", "text": "  " + indonesian.strip(), "size": "13px",
+                 "color": AMBER if node["color"] == AMBER else MUTED}]
+            lines.append(pair)
+            continue
+        lines.append(ui.txt(chinese.strip(), size, node["color"], weight="bold", margin="2px" if lines else "none"))
+        if slash:
+            lines.append(ui.txt(indonesian.strip(), "13px", AMBER if node["color"] == AMBER else MUTED, margin="1px"))
+    return lines
 
 
-def _divider():
-    return {"type": "separator", "margin": "lg", "color": "#355264"}
+def _label(chinese, indonesian):
+    return ui.txt(chinese + " / " + indonesian, "11px", MUTED, weight="bold")
 
 
-def _section(zh, idn, values, *, margin="lg"):
-    return _box([_text(f"{zh}  /  {idn}", color=MUTED, size="sm")] + values,
-                margin=margin)
+def _tile(chinese, indonesian, value, note=""):
+    """An answer read from a metre away; several storage areas stack."""
+    parts = [part for part in re.split(r"\s*[、,，]\s*", value) if part] or [value]
+    if len(parts) > 3 or any(len(part) > 7 for part in parts):
+        values = [ui.txt(value, "16px", ui.INDIGO, weight="bold", margin="3px")]
+    else:
+        size = {1: "30px", 2: "24px"}.get(len(parts), "19px")
+        values = [ui.one_line(part, size, ui.INDIGO, weight="bold", margin="0px" if index else "3px")
+                  for index, part in enumerate(parts)]
+    contents = [_label(chinese, indonesian)] + values
+    if note:
+        contents.append(ui.txt(note, "11px", MUTED, margin="1px"))
+    return ui.panel(contents, ui.INDIGO_TINT, flex=1, paddingAll="12px")
+
+
+def _fact(mark, chinese, indonesian, nodes):
+    lines = [_label(chinese, indonesian)]
+    for node in nodes:
+        lines += _two_lines(node)
+    lines[1]["margin"] = "2px"
+    return ui.row([mark, ui.box(lines, flex=1)], alignItems="flex-start", spacing="12px")
+
+
+def _mark(color, tint, sign):
+    return ui.box([ui.txt(sign, "17px", color, weight="bold", align="center")], width="38px", height="38px",
+                  cornerRadius="19px", backgroundColor=tint, justifyContent="center")
+
+
+def _paint_mark(info, codes):
+    """The paint itself when its code is known, otherwise what is still open."""
+    paint = info["paint"]
+    color = _paint_color(paint.get("color_code"), codes)
+    shade = SWATCHES.get(color[0]) if color else None
+    if shade:
+        return ui.box([], width="38px", height="38px", cornerRadius="19px", backgroundColor=shade,
+                      borderWidth="2px", borderColor="#CBD2E6" if shade == "#FFFFFF" else "#FFFFFF"), True
+    if paint["status"] == "no":
+        return _mark(MUTED, ui.MIST, "–"), False
+    return _mark(AMBER, ui.AMBER_TINT, "?"), False
 
 
 def _storage_text(storage):
@@ -333,7 +383,7 @@ def build_work_order_fallback(ocr_text, storage_lookup=None, packaging_lookup=No
 
 def build_work_order_cards(ocr_text, storage_lookup=None, packaging_lookup=None,
                            paint_codes=None, translate_zh_to_id=None,
-                           translate_zh_to_en=None, judgment_mode="special"):
+                           translate_zh_to_en=None, judgment_mode="special", assets=""):
     """Return the five answers and the matched Chinese/Indonesian method.
 
     Preserve the English callback parameter for old callers; this formatter
@@ -362,34 +412,51 @@ def build_work_order_cards(ocr_text, storage_lookup=None, packaging_lookup=None,
         detail_rows = _package_detail_rows(package, translate_zh_to_id)
     except Exception:
         detail_rows = []
-    content = [
-        _section("客戶", "Pelanggan",
-                 [_text(customer, size="lg", weight="bold", margin="sm")], margin=None),
-        _section("儲區", "Gudang",
-                 [_text(area, size="lg" if storage["status"] == "ok" else "sm",
-                        color=area_color, weight="bold", margin="sm")]),
-        _divider(),
-        _section("包裝碼與方式", "Kode dan cara pengemasan",
-                 package_rows + detail_rows),
-        _divider(),
-        _section("噴漆", "Cat semprot", paint_rows),
-        _divider(),
-        _section("套環", "Cincin pelindung",
-                 [_text(ring, color=ring_color, weight="bold", margin="sm")]),
-    ]
-    bubble = {"type": "bubble", "size": "mega",
-              "header": _box([_text("工單重點 / Ringkasan perintah kerja",
-                                    color="#C5EEE8", weight="bold")],
-                             backgroundColor="#195365", paddingAll="16px"),
-              "body": _box(content, backgroundColor=BODY_BG, paddingAll="16px")}
+    paint_mark, painted = _paint_mark(info, codes)
+    ring_mark = (_mark(TEAL, ui.TEAL_TINT, "✓") if ring_color == TEAL else
+                 _mark(AMBER, ui.AMBER_TINT, "?") if ring_color == AMBER else _mark(MUTED, ui.MIST, "–"))
+    answers, tiles = [], []
+    if storage["status"] == "ok":
+        tiles.append(_tile("儲區", "Gudang", area))
+    else:
+        answers.append(_fact(_mark(AMBER, ui.AMBER_TINT, "?"), "儲區", "Gudang", [_text(area, color=area_color)]))
+    method = package_rows
+    if package["status"] == "ok":
+        old_code = _clean(package.get("old_code"), 24)
+        same = normalize_code(old_code) == normalize_code(package.get("code"))
+        tiles.append(_tile("包裝碼", "Kode", _clean(package.get("code"), 24),
+                           "" if same or not old_code else "舊碼 / kode lama " + old_code))
+        method = package_rows[1:]
+    if tiles:
+        answers.insert(0, ui.box(tiles, "horizontal", spacing="9px"))
+    if package["status"] == "ok":
+        lines = [_label("包裝方式", "Cara pengemasan")]
+        for node in method:
+            lines += (_two_lines(node, "15px") if " / " in node["text"] else
+                      [ui.txt(node["text"], "15px" if node["weight"] == "bold" else "13px", node["color"],
+                              weight=node["weight"], margin="3px")])
+        answers.append(ui.box(lines))
+    else:
+        answers.append(_fact(_mark(AMBER, ui.AMBER_TINT, "?"), "包裝", "Kemasan", method))
+    body = [ui.box([_label("客戶", "Pelanggan")] + _two_lines(_text(customer), "20px"))] + answers + [
+        ui.rule(), _fact(paint_mark, "噴漆", "Cat semprot", paint_rows),
+        ui.rule(), _fact(ring_mark, "套環", "Cincin pelindung", [_text(ring, color=ring_color)])]
+    foot = []
+    if detail_rows:
+        foot = [ui.txt(detail_rows[0]["text"], "11px", "#49468D", weight="bold"),
+                ui.txt(detail_rows[1]["text"], "13px", ui.INK_SOFT),
+                ui.txt(detail_rows[2]["text"], "13px", detail_rows[2]["color"])]
+    if painted:
+        foot.append(ui.txt("色塊為近似色，以色碼為準 / Warna hanya perkiraan; ikuti kode warna", "10px", MUTED))
+    bubble = ui.bubble(head=ui.header("workorder", "工單重點", "PERINTAH KERJA", assets), body=body, foot=foot, gap="14px")
     code = (package_rows[0]["text"] if package["status"] == "ok"
             else _clean(package.get("code"), 24)
             if package["status"] != "missing" else "待確認")
     primary = {"type": "flex",
-               "altText": _clean(f"📋 工單重點 / Ringkasan perintah kerja：{customer} · {area} · 包裝 {code}", 200),
+               "altText": _clean(f"工單重點 / Ringkasan perintah kerja：{customer} · {area} · 包裝 {code}", 200),
                "contents": bubble}
     fallback = _fallback_from_info(info, codes, package_rows=package_rows,
                                    paint_rows=paint_rows, detail_rows=detail_rows)
-    if len(json.dumps(primary["contents"], ensure_ascii=False).encode("utf-8")) >= 30000:
+    if not ui.fits(primary["contents"]):
         return {"messages": [], "fallback_text": fallback}
     return {"messages": [primary], "fallback_text": fallback}

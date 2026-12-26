@@ -103,7 +103,7 @@ def test_selected_scope_is_frozen_across_rounds_restarts_and_later_group_discove
     assert set(saved['expected']) == set(saved['recipient_ids']) == {COLLEAGUE, THIRD}
     assert reminders.unknown_member_count(dict(saved, roster_count=99)) == 0
     card = json.dumps(sent[-1][1][-1], ensure_ascii=False)
-    assert '指定成員未回覆/Belum menjawab (1): Budi' in card
+    assert '指定成員未回覆 / Belum menjawab · 1' in card and 'Budi' in card
     assert 'Siti' not in card and '新同事' not in card and '名單不完整' not in card
     answer(fresh, row, THIRD)
     assert_finished(hub, row)

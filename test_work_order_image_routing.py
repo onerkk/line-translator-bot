@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 
 import app
+import line_card_design
 from test_work_order_query import PHOTO_5
 
 
@@ -44,8 +45,8 @@ def test_work_order_mode_reads_fields_and_does_not_translate_whole_photo(monkeyp
     assert "Y1223801-012" not in text and "2500" not in text and "3.97" not in text
     assert sent[0]["message_obj"].type == "flex"
     assert sent[0]["append_messages"] == []
-    card_text = str(sent[0]["message_obj"].to_dict())
-    assert "不噴 / Tidak dicat" in card_text
+    card_text = line_card_design.words(sent[0]["message_obj"].to_dict()["contents"])
+    assert "不噴" in card_text and "Tidak dicat" in card_text
     assert "EH79" in card_text
     assert "MAX" not in card_text and "2550" not in card_text
 

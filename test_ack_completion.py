@@ -20,6 +20,7 @@ import line_ack_completion as completion
 import line_ack_reminders as reminders
 import line_factory_features as factory
 from line_factory_store import StoreError
+import line_card_design
 from line_message_ui import completion_message
 from test_line_factory_features import hub, storage, event, GROUP, USER, COLLEAGUE, OTHER
 from test_ack_known_zero_stop import start, answer, assert_finished
@@ -58,7 +59,8 @@ def test_final_ack_sends_one_group_card_after_commit_and_stops_reminders(hub):
     first = assert_finished(hub, row)
     assert item(hub, row)["state"] == "accepted" and item(hub, row)["recipient_count"] == 2
     card = json.dumps(sent[0][1][0], ensure_ascii=False)
-    assert "目標人員已全員確認完畢" in card and "Seluruh penerima" in card
+    assert "目標人員已全員確認完畢" in card and "Semua penerima" in card
+    assert "全員確認完畢" in line_card_design.words(sent[0][1][0]["contents"]["header"])
     assert "2 / 2" in card and "100%" in card and "UTC+8" in card
     assert all(text not in card for text in ("factory_ack", "factory_help", "factory_stop", "substitution", COLLEAGUE, THIRD))
     fresh = factory.FactoryHub(hub.app, hub.h, hub.store)

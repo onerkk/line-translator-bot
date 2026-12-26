@@ -161,7 +161,8 @@ def test_actual_text_and_image_builders_follow_saved_order_without_flex_duplicat
     assert [x.action.label for x in qr.items] == ['班別按鈕','自然重譯']
     image = app._build_image_translation_action_quick_reply('notice-group',SOURCE,TARGET,'zh','id','image',overlay_token='picture')
     assert [x.action.label for x in image.items] == ['班別按鈕','自然重譯']
-    assert app._flex_v2_button_row('notice-group',SOURCE,TARGET,'id',src_lang='zh') is None
+    card = app.build_translation_flex_v2(SOURCE, TARGET, 'zh', 'id', group_id='notice-group')
+    assert card is not None and 'action' not in str(card.to_dict()['contents'])
     assert len(runtime.generations) == 1
 
 

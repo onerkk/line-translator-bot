@@ -17,7 +17,6 @@ translation_memory.py — Translation Memory (TM) 模組 v1.1 (2026-08-11)
 【核心 API】
 - tm_lookup(src_text, src_lang, tgt_lang, group_id=None) → dict | None
 - tm_store(src_text, tgt_text, src_lang, tgt_lang, group_id, model, quality_score)
-- tm_inject_prompt(refs) → str (XML block 供注入 LLM)
 - tm_stats() → dict (entries, hit_rate, top groups, ...)
 - tm_export_tmx(filepath) → int (匯出 TMX 1.4b 標準格式)
 - tm_import_tmx(filepath) → int (匯入 TMX)
@@ -492,23 +491,6 @@ def tm_store(src_text: str, tgt_text: str, src_lang: str, tgt_lang: str,
 # ═══════════════════════════════════════════════════════════════════
 # Prompt 注入工具
 # ═══════════════════════════════════════════════════════════════════
-
-def tm_inject_prompt(refs: List[Tuple[int, str, str]]) -> str:
-    """把 fuzzy_inject 的 top-K references 包成 XML block 供 LLM 注入
-    
-    符合 Anthropic 官方 multishot-prompting 規範(用 <example> XML tag)
-    """
-    if not refs:
-        return ""
-    lines = [
-        "<translation_memory>",
-        "以下是過去翻譯過的類似句子(供 reference,但不必照抄,若新句不同請按新句翻):"
-    ]
-    for score, src, tgt in refs:
-        lines.append(f'  <example similarity="{score}%"><source>{src}</source><translation>{tgt}</translation></example>')
-    lines.append("</translation_memory>")
-    return "\n".join(lines)
-
 
 # ═══════════════════════════════════════════════════════════════════
 # 統計 API

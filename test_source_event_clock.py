@@ -62,19 +62,9 @@ def test_actual_request_includes_original_clock_without_prior_turns(runtime,tmp_
         assert translate(SOURCE,'zh','id')==expected
     assert len(calls)==1
     messages=json.dumps(calls[0]['messages'],ensure_ascii=False)
-    assert '2026-10-17T17:46+08:00' in messages
-    assert 'Explicit dates/day-periods, past reports and future schedules override proximity' in messages
+    assert 'this message was sent at 17:46 Taiwan time' in messages
+    assert 'what the message itself says wins' in messages
     assert calls[0]['translation_max_generations']==1
-
-
-def test_clock_context_keeps_an_explicit_quote(runtime,tmp_path):
-    data=snapshot(tmp_path)
-    app._tl.quoted_context_source='下午休息結束要回現場'
-    with cc.scope(data):
-        messages=app._build_messages_with_fewshot('translate',SOURCE,'zh','id',include_examples=False)
-    assert any('source_event_clock' in m['content'] for m in messages)
-    assert any('下午休息結束要回現場' in m['content'] for m in messages)
-    assert 'source_event_clock' not in cc.prompt_rules(None)
 
 
 @pytest.mark.parametrize("source", [

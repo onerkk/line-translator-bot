@@ -48,8 +48,8 @@ def test_diag_page_requires_admin_key_and_renders(monkeypatch):
     assert "01/01 08:00:00" in page and "&lt;x&gt;" in page
 
 
-def test_legacy_translation_card_alt_text_is_clipped():
-    msg = app.build_translation_flex("原文", "x" * 900, "🇹🇼", "🇮🇩")
+def test_translation_card_alt_text_is_clipped():
+    msg = app.build_translation_flex_v2("原文", "x" * 900, "zh", "id")
     assert msg is not None and len(msg.alt_text) <= 400
 
 
@@ -75,8 +75,11 @@ def test_reasoning_effort_gets_a_matching_output_budget(monkeypatch):
     app._tl.__dict__.clear(); app._tl.tone, app._tl.group_id = "factory", "Cx"
     monkeypatch.setattr(app, "_translation_needs_upgrade_model", lambda _t: True)
     app.translate("十一月目標量4000噸，20號前一天排2個", "zh", "id")
-    assert seen.get("reasoning_effort") == "medium" and seen.get("max_completion_tokens", 0) >= 2048 + 384
-    assert seen.get("latency_profile") == "long_text"
+    # Visible text plus the reasoning allowance: reasoning can never use up the answer.
+    assert seen.get("reasoning_effort") == "low" and seen.get("max_completion_tokens", 0) >= 768 + 384
+    assert seen.get("latency_profile") == "realtime_text"
+    app.translate("十一月目標量4000噸，20號前一天排2個。" * 12, "zh", "id")
+    assert seen.get("latency_profile") == "long_text" and seen["max_completion_tokens"] > 768 + 700
 
 
 NOTICE = ("十一月目標量4000噸，異型群組還是在，這個月又新開一個削皮棒追蹤群組，暫時比照上個月異型棒優先安排處理。\n\n"
@@ -94,8 +97,9 @@ NOTICE_ID = ("Target bulan November 4.000 ton. Grup batang profil khusus masih a
 NOTICE_VARIANT = None
 
 
-def _variant():
-    return NOTICE.replace("暫時比照", "目前比照")
+def _variant(wording="目前比照"):
+    """A new wording per test: a verified translation is remembered between tests."""
+    return NOTICE.replace("暫時比照", wording)
 
 
 def test_indonesian_thousands_separator_is_not_a_missing_quantity(monkeypatch):
@@ -145,7 +149,7 @@ def test_provider_exception_is_recorded_durably(monkeypatch):
         raise RuntimeError("all providers rejected: alignment:unit_count_mismatch")
     monkeypatch.setattr(app.ai.chat.completions, "create", boom)
     app._tl.__dict__.clear(); app._tl.tone, app._tl.group_id = "factory", "Cx"
-    app.translate(_variant(), "zh", "id")
+    app.translate(_variant("現在比照"), "zh", "id")
     errors = [d for t, d in seen if t == "translation_provider_error"]
     assert errors and "alignment:unit_count_mismatch" in errors[0]["error"] and errors[0]["group_id"] == "Cx"
     assert app._diag_event_wanted("translation_provider_error")
@@ -160,7 +164,7 @@ def test_long_risky_notice_uses_low_effort_and_the_long_latency_window(monkeypat
         seen.update(kw); return response(NOTICE_ID)
     monkeypatch.setattr(app.ai.chat.completions, "create", create)
     app._tl.__dict__.clear(); app._tl.tone, app._tl.group_id = "factory", "Cx"
-    out = app.translate(_variant(), "zh", "id")
+    out = app.translate(_variant("這陣子比照"), "zh", "id")
     assert out.startswith("Target bulan November")
     assert seen.get("reasoning_effort") in ("low", "none", None)
     assert seen.get("latency_profile") == "long_text"

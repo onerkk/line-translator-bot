@@ -166,10 +166,11 @@ def test_app_persists_empty_quote_translation_without_status_only_reply_or_flex_
     assert "quoted_context_source" in source
     assert "quoted_context_message_id" in source
     assert "getattr(event.message, 'quote_token', None)" not in source
-    # Prompt wording now lives in the shared original-conversation module.
-    import conversation_context
-    assert "Translate ONLY the current source" in conversation_context.PROMPT_RULES
-    assert "conversation_context.PROMPT_RULES" in source
+    # Every request says that surrounding messages are for understanding only.
+    import plant_handbook
+    for direction in (("zh", "id"), ("id", "zh")):
+        page = plant_handbook.build_handbook(*direction, {})
+        assert "<context>, <terms>, <notes> and <similar_messages> only help you understand. Never translate them" in page
 
 
 def test_legacy_backup_retry_status_is_detected_without_importing_runtime_dependencies():

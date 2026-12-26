@@ -72,8 +72,9 @@ async function open(path,savedGroup){const vc=new VirtualConsole();const errors=
  assert.equal(reminder.state,'sent',JSON.stringify(reminder));assert.equal(reminder.messages[0].type,'textV2');
  assert.deepEqual(Object.values(reminder.messages[0].substitution).map(item=>item.mentionee),[{type:'user',userId:'U'+'b'.repeat(32)}]);
  assert(!reminder.messages[0].text.includes('提醒全體'));
- assert(JSON.stringify(reminder.messages[1]).includes('了解/Paham (0)'));
- assert(JSON.stringify(reminder.messages[1]).includes('已知成員未回覆/Belum menjawab (1): Adi'));
+ const reminderCard=JSON.stringify(reminder.messages[1]);
+ assert(reminderCard.includes('"0 / 1"'));
+ assert(reminderCard.includes('已知成員未回覆 / Belum menjawab · 1')&&reminderCard.includes('"Adi"'));
  d.querySelector('#fa-load-receipts').click();
  await until(()=>d.querySelector('#fa-receipts').textContent.includes('已完成個別 @ 提醒'),'actual individual mention status');
  assert(d.querySelector('#fa-group-section').textContent.includes('名單不完整也不改用 @All'));

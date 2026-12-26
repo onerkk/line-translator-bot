@@ -62,7 +62,8 @@ def _run(monkeypatch, source, body):
     def capture(**kwargs):
         user = kwargs["messages"][-1]["content"]
         sent.append(user)
-        echoed = re.findall(r"__MENTION_\d+__|__QG_KEEP_\d{3}_[0-9A-F]{8}__", user)
+        message = user.split("<message>", 1)[1]
+        echoed = re.findall(r"__MENTION_\d+__|\[[A-Za-z]+\d+\]", message)
         return _response(" ".join(echoed) + " " + body)
 
     monkeypatch.setattr(app.ai.chat.completions, "create", capture)
@@ -75,8 +76,9 @@ def test_protected_name_after_latin_mention_is_restored_not_leaked(monkeypatch):
     monkeypatch.setattr(app, "collect_visible_protected_names", lambda text: ["山多"] if "山多" in text else [])
     user_prompt, result = _run(monkeypatch, "@budi santoso 山多 I5已發料成功",
                                "I5 sudah berhasil mengubah status data menjadi OL.")
-    # The privacy placeholder stays in the translatable text for the provider…
-    assert "__MENTION_0__ __QG_KEEP_" in user_prompt
+    # The provider sees a readable token in the name's place, never the name or a hash…
+    assert "__MENTION_0__ [Name1] I5已發料成功" in user_prompt
+    assert "山多" not in user_prompt and "__QG_KEEP_" not in user_prompt
     # …and the delivered text carries neither placeholder family.
     assert result == "@budi santoso 山多 I5 sudah berhasil mengubah status data menjadi OL."
     assert "__QG_KEEP_" not in result and "__MENTION_" not in result

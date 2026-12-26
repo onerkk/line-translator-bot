@@ -161,7 +161,8 @@ def test_real_signed_postback_records_in_admin_without_group_feedback(hub, monke
     assert hub.known_members(GROUP) == members
     assert sends == []
     assert click(USER, 'owner-status', 'factory_receipts').status_code == 200
-    assert len(sends) == 1 and sends[0]['message_obj'].to_dict()['type'] == 'text'
+    assert len(sends) == 1 and sends[0]['message_obj'].to_dict()['type'] == 'flex'
+    assert '回覆狀態' in sends[0]['message_obj'].alt_text and '回覆狀態' in sends[0]['fallback_text']
 
 
 def test_control_feedback_does_not_create_or_redecorate_another_notice(hub):

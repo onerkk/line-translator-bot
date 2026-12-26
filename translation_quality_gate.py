@@ -788,29 +788,6 @@ def visible_immutable_instruction(literals: Iterable[str]) -> str:
     return "\n".join(lines)
 
 
-def visible_glossary_instruction(pairs: Sequence[Tuple[str, str]]) -> str:
-    """Build terminology constraints without replacing source words by tokens."""
-    rows = []
-    seen = set()
-    for source_term, target_term in pairs or ():
-        src = str(source_term or "").strip()
-        tgt = str(target_term or "").strip()
-        key = (src, tgt)
-        if not src or not tgt or key in seen:
-            continue
-        seen.add(key)
-        rows.append(key)
-    if not rows:
-        return ""
-    lines = [
-        "<required_terminology>",
-        "Translate each visible source term using the exact target term below. Do not copy internal placeholders and do not omit the surrounding meaning:",
-    ]
-    lines.extend(f"- {src} => {tgt}" for src, tgt in rows[:80])
-    lines.append("</required_terminology>")
-    return "\n".join(lines)
-
-
 def _placeholder_pattern(ph: str) -> re.Pattern:
     m = _PLACEHOLDER_RE.fullmatch(ph)
     if not m:
