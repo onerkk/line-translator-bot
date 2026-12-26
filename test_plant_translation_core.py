@@ -53,7 +53,7 @@ def test_owner_decisions_reach_every_indonesian_message(wording):
 
 def test_examples_follow_the_rules_they_illustrate():
     for source, target in plant_handbook.ZH_ID_EXAMPLES:
-        assert not re.search(r"[\u3400-\u9fff]", re.sub(r"\[\w+\]|@\w+", "", target)), target
+        assert not re.search(r"[\u3400-\u9fff]", re.sub(r"\[\w+\]|\{\w+\}|@\w+", "", target)), target
         assert not re.search(r"\b(?:Anda|gak|udah|nggak)\b", target), target
         if re.search(r"[再在]麻煩", source):
             assert "sekali lagi" not in target.lower(), source   # 再 is politeness here.
@@ -197,7 +197,7 @@ def test_health_reports_which_handbook_is_live():
     with app.app.test_request_context("/health"):
         report = app.health()      # The route itself; a client would also start the background workers.
     assert report["plant_handbook"] == {"build": plant_handbook.HANDBOOK_BUILD_ID, "fingerprint": plant_handbook.fingerprint(GLOSSARY)}
-    assert report["version"].startswith("v3.61.0") and report["card_design_build"]
+    assert report["version"].startswith("v3.61.1") and report["card_design_build"]
 
 
 def test_exam_is_large_balanced_and_uses_invented_names_only():

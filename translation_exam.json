@@ -1,6 +1,6 @@
 {
- "version": "2026-12-26.3",
- "about": "Everyday messages written for testing. No sentence rule, glossary row or correction may be added from this file; it measures what the system does with messages it has never seen. Names are invented. References follow the owner's rules: no crane unless the Chinese names it, and address words (pak, bos, mas) are left out. An item that has guided a fix is retired and replaced by a new sentence of the same kind (x023, x034, x046, x057 on 2026-12-26).",
+ "version": "2026-12-26.4",
+ "about": "Everyday messages written for testing. No sentence rule, glossary row or correction may be added from this file; it measures what the system does with messages it has never seen. Names are invented. References follow the owner's rules: no crane unless the Chinese names it, and address words (pak, bos, mas) are left out. An item that has guided a fix is retired and replaced by a new sentence of the same kind (x023, x034, x046, x057, x031, x102 on 2026-12-26).",
  "items": [
   {
    "id": "x001",
@@ -204,13 +204,6 @@
    "tgt": "id",
    "source": "452先不要跑大尺寸，拋光輪快沒了",
    "reference": "Di 452 jangan jalankan ukuran besar dulu, roda polishing-nya hampir habis."
-  },
-  {
-   "id": "x031",
-   "src": "zh",
-   "tgt": "id",
-   "source": "480說那捆可以了，直接送包裝",
-   "reference": "480 bilang bundel itu sudah oke, langsung kirim ke packing."
   },
   {
    "id": "x032",
@@ -680,13 +673,6 @@
    "tgt": "id",
    "source": "等一下我會去巡，發現睡覺的直接記過",
    "reference": "Nanti saya akan keliling. Yang ketahuan tidur langsung dicatat pelanggarannya."
-  },
-  {
-   "id": "x102",
-   "src": "zh",
-   "tgt": "id",
-   "source": "上面說這個月要拚到4300，大家加油",
-   "reference": "Atasan bilang bulan ini harus kejar sampai 4300 ton, semangat semuanya."
   },
   {
    "id": "x103",
@@ -1597,6 +1583,83 @@
    "tgt": "zh",
    "source": "Teman-teman, besok Minggu kita bersih-bersih mess bersama mulai jam 8 pagi. Lantai 1 bagian dapur dan kamar mandi, lantai 2 bagian lorong dan jemuran. Yang masuk shift malam tidak usah ikut, istirahat saja. Selesai kerja ada makan siang bersama, iuran 50 NT per orang, kumpulkan paling lambat malam ini.",
    "reference": "各位，明天星期日早上 8 點開始，我們一起打掃宿舍。1 樓負責廚房和浴室，2 樓負責走廊和曬衣區。上夜班的不用參加，好好休息就好。打掃完一起吃午餐，每人出 50 元（台幣），最晚今天晚上前交。"
+  },
+  {
+   "id": "x233",
+   "src": "zh",
+   "tgt": "id",
+   "source": "453說這批表面有刮傷，先不要送",
+   "reference": "Orang 453 bilang permukaan batch ini tergores, jangan dikirim dulu."
+  },
+  {
+   "id": "x234",
+   "src": "zh",
+   "tgt": "id",
+   "source": "明天整天大概只有90，人手不夠",
+   "reference": "Besok seharian kira-kira cuma 90 ton, orangnya kurang."
+  },
+  {
+   "id": "x235",
+   "src": "zh",
+   "tgt": "id",
+   "source": "阿明去圓棒那邊支援了",
+   "reference": "阿明 sudah pergi membantu di Stasiun packing batang bulat."
+  },
+  {
+   "id": "x236",
+   "src": "zh",
+   "tgt": "id",
+   "source": "老陳在辦公室找你",
+   "reference": "老陳 mencarimu di kantor."
+  },
+  {
+   "id": "x237",
+   "src": "zh",
+   "tgt": "id",
+   "source": "拋光跟倒角今天都要加班",
+   "reference": "Bagian polishing dan chamfer hari ini semuanya lembur."
+  },
+  {
+   "id": "x238",
+   "src": "zh",
+   "tgt": "id",
+   "source": "要請假的明天再說，今天先做完",
+   "reference": "Yang mau izin, besok saja dibicarakan. Hari ini selesaikan dulu."
+  },
+  {
+   "id": "x239",
+   "src": "zh",
+   "tgt": "id",
+   "source": "宏泰昨天退貨兩捆，先放旁邊",
+   "reference": "Kemarin 宏泰 mengembalikan dua bundel, taruh di samping dulu."
+  },
+  {
+   "id": "x240",
+   "src": "id",
+   "tgt": "zh",
+   "source": "Ujung batang ini tidak lurus, ada goresan juga",
+   "reference": "這支料的端部不直，而且也有刮傷。"
+  },
+  {
+   "id": "x241",
+   "src": "id",
+   "tgt": "zh",
+   "source": "andi sama budi sudah pulang",
+   "reference": "Andi 和 Budi 已經下班了。"
+  },
+  {
+   "id": "x242",
+   "src": "zh",
+   "tgt": "id",
+   "source": "高雄的客戶明天要來看料，先把走道清乾淨",
+   "reference": "Pelanggan dari Kaohsiung besok mau datang melihat material, bersihkan dulu lorongnya."
+  },
+  {
+   "id": "x243",
+   "src": "zh",
+   "tgt": "id",
+   "source": "這批是要送桃園的，不要跟高雄的放在一起",
+   "reference": "Batch ini untuk dikirim ke Taoyuan, jangan ditaruh bersama yang ke Kaohsiung."
   }
  ]
 }

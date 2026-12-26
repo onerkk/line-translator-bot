@@ -82,7 +82,8 @@ def test_report_scores_each_model_on_the_same_new_sentences():
         return {"output": "benar" if good else "salah", "seconds": 3.0 if good else 1.0,
                 "cost_usd": 0.004 if good else 0.0002, "models": [model or "gpt-6-luna"], "calls": 1, "errors": []}
 
-    judge = lambda app_module, case, variant, output, model: {"correct": output == "benar", "error": "" if output == "benar" else "數量錯"}
+    judge = lambda app_module, case, variant, outputs, model: [
+        {"correct": output == "benar", "error": "" if output == "benar" else "數量錯"} for output in outputs]
     report = cmp.run(app, limit=4, seed=3, judge_model="j", variant_model="v", configs=configs,
                      variant_fn=lambda a, case, m: "新句 " + case["item_id"], translate_fn=translate, judge_fn=judge)
     by = {s["key"]: s for s in report["summary"]}
@@ -114,7 +115,7 @@ def test_missing_translation_counts_as_wrong_and_unavailable_providers_are_skipp
                      configs=[("current", "現行設定", None, None)],
                      variant_fn=lambda a, case, m: "新句",
                      translate_fn=lambda *a: {"output": "", "seconds": 0.5, "cost_usd": 0.0, "models": [], "calls": 1, "errors": ["TimeoutError"]},
-                     judge_fn=lambda *a: {"correct": True, "error": ""})
+                     judge_fn=lambda a, c, v, outputs, m: [{"correct": True, "error": ""} for _ in outputs])
     assert report["summary"][0]["wrong"] == 2
 
 
@@ -155,12 +156,15 @@ def test_judge_falls_back_and_incomplete_runs_are_not_ranked(monkeypatch):
         asked.append((model, max_tokens))
         if model == "gpt-6.2-sol":
             raise RuntimeError("400")
-        return '{"correct": true, "error": ""}'
+        return '{"verdicts": [{"n": 2, "correct": false, "error": "錯"}, {"n": 1, "correct": true, "error": ""}]}'
 
     monkeypatch.setattr(cmp.learning_eval_live, "_ask", ask)
-    case = {"source": "a", "original": "b", "corrected": "c", "reason": "d"}
-    v = cmp.judge(app, case, "x", "y", "gpt-6.2-sol")
-    assert v["correct"] is True and v["judge"] != "gpt-6.2-sol" and asked[0] == ("gpt-6.2-sol", 1200)
+    first, second = cmp.judge(app, REVIEWED, "x", ["y", "z"], "gpt-6.2-sol")
+    assert first["correct"] is True and second["error"] == "錯" and first["judge"] != "gpt-6.2-sol"
+    assert asked[0][0] == "gpt-6.2-sol" and asked[0][1] >= 1200
+    # A verdict that is missing for one translation is no verdict at all.
+    monkeypatch.setattr(cmp.learning_eval_live, "_ask", lambda *a: '{"verdicts": [{"n": 1, "correct": true}]}')
+    assert [v["correct"] for v in cmp.judge(app, REVIEWED, "x", ["y", "z"], "m")] == [None, None]
     report = {"cases": 3, "summary": [{"key": "current", "label": "現行設定", "n": 3, "scored": 0, "wrong": 0,
               "avg_seconds": 1, "p90_seconds": 1, "twd_per_1000": 1, "models": {}, "wrong_items": [],
               "judge_failed": ["judge error: gpt-6.2-sol:RuntimeError"], "no_response": 0}]}
@@ -206,7 +210,8 @@ def _run(configs=CONFIGS, wrong=lambda model, text: False, asked=None, limit=8):
     return cmp.run(app, limit=limit, seed=2, judge_model="j", variant_model="v", configs=configs,
                    variant_fn=lambda a, c, m: "句" * (next(counter) + 1),
                    translate_fn=_fake_models([] if asked is None else asked, wrong),
-                   judge_fn=lambda a, c, v, o, m: {"correct": o.startswith("ok"), "error": "" if o.startswith("ok") else "錯"})
+                   judge_fn=lambda a, c, v, outputs, m: [
+                       {"correct": o.startswith("ok"), "error": "" if o.startswith("ok") else "錯"} for o in outputs])
 
 
 def test_live_setup_reuses_the_answer_of_the_model_it_would_ask():
@@ -299,7 +304,7 @@ def test_same_sentence_wrong_everywhere_points_at_the_program():
     assert {k for a in mistake["answers"] for k in a["keys"]} == {"current", "gpt-6-luna", "gpt-6.1-terra"}
     mistake["strongest"] = False
     text = cmp.summary_text(report)
-    assert "每個模型都錯，最貴的 Sol 也錯" in text and "換模型沒有用" in text
+    assert "每個模型都錯，最貴的 Sol 也錯" in text and "程式、手冊或考題" in text and "換模型沒有用" in text
 
 
 def test_small_differences_are_called_chance():
@@ -316,34 +321,39 @@ def test_judge_choice():
     assert cmp.pick_judge(lambda p: p == "openai", lambda p: False) == (None, "gpt-6.2-sol")
 
 
-def _judge_with(monkeypatch, *answers):
-    prompts, queue = [], list(answers)
+REVIEWED = {"source": "小趙走去削皮", "original": "b", "corrected": "小趙 berjalan ke Stasiun packing peeling.", "reason": "站別名稱"}
+RIGHT = '{"verdicts": [{"n": 1, "correct": true, "error": ""}]}'
 
-    def ask(app_module, model, prompt, max_tokens):
-        prompts.append(prompt)
-        answer = queue.pop(0)
-        if isinstance(answer, Exception):
-            raise answer
-        return answer
-    monkeypatch.setattr(cmp.learning_eval_live, "_ask", ask)
+
+def _prompts(monkeypatch, answer=RIGHT):
+    prompts = []
+    monkeypatch.setattr(cmp.learning_eval_live, "_ask", lambda app_module, model, prompt, max_tokens: prompts.append(prompt) or answer)
     return prompts
 
 
-REVIEWED = {"source": "a", "original": "b", "corrected": "c", "reason": "d"}
-
-
 def test_the_judge_knows_what_the_owner_confirmed(monkeypatch):
-    prompts = _judge_with(monkeypatch, *['{"correct": true, "error": ""}'] * 2)
+    prompts = _prompts(monkeypatch)
     for case in (cmp.everyday_cases(1, seed=4)[0], REVIEWED):
-        cmp.judge(app, dict(case, owner_notes="<notes>\n- jaga sikap kerja\n</notes>"), "x", "y", "m")
+        cmp.judge(app, dict(case, owner_notes="<notes>\n- jaga sikap kerja\n</notes>"), "x", ["y"], "m")
     assert all("without naming a crane" in p and "pak / bos" in p and "jaga sikap kerja" in p for p in prompts)
-    prompts = _judge_with(monkeypatch, '{"correct": true, "error": ""}')
-    cmp.judge(app, dict(REVIEWED, src_lang="zh", tgt_lang="id"), "這把打錯了", "y", "m")
-    assert "漏打 lupa diinput" in prompts[0] and "夜班" not in prompts[0]      # The lines about its words, not the whole page.
+    assert all('without "ton"' in p and "Xiaoming" in p for p in prompts)      # Real mistakes it had let through.
+    cmp.judge(app, dict(REVIEWED, src_lang="zh", tgt_lang="id"), "480說這把打錯了", ["y"], "m")
+    assert "漏打 lupa diinput" in prompts[-1] and "orang 480 bilang" in prompts[-1]
+    assert "夜班" not in prompts[-1]                                              # The lines about its words, not the page.
+
+
+def test_the_judge_always_sees_the_correct_answer(monkeypatch):
+    """The second look of one version did not, and called four real mistakes harmless."""
+    prompts, everyday = _prompts(monkeypatch), cmp.everyday_cases(1, seed=4)[0]
+    cmp.judge(app, everyday, everyday["source"], ["hasil"], "m")
+    assert everyday["corrected"] in prompts[0] and "reviewer once found" not in prompts[0]
+    cmp.judge(app, REVIEWED, "小林去削皮那站了", ["hasil"], "m")
+    assert REVIEWED["corrected"] in prompts[1] and REVIEWED["reason"] in prompts[1] and len(prompts) == 2
+    cmp.judge(app, REVIEWED, "x", ["1. satu\n2. dua", "1. satu\n2. tiga"], "m")
+    assert '<translation n="2">\n1. satu\n2. tiga\n</translation>' in prompts[2]
 
 
 def test_the_judge_reads_the_notes_the_translator_got(monkeypatch):
-    """Two of seven reported mistakes were wordings the owner had approved; the judge had not been told."""
     def translate_text(app_module, text, src, tgt, hide_learning):
         cmp.ai_provider._CALL_RECORDER.get().append({
             "provider": "openai", "model": "gpt-6.1-terra", "live_model": "gpt-6.1-terra", "cost_usd": 0.001, "priced": True,
@@ -353,28 +363,40 @@ def test_the_judge_reads_the_notes_the_translator_got(monkeypatch):
     assert cmp.translate_with(app, "x", "id", "zh", "openai", "gpt-6.1-terra")["owner_notes"] == "<notes>\n- 不圓\n</notes>"
     seen = []
     cmp.run(app, limit=2, seed=1, judge_model="j", variant_model="v", configs=CONFIGS[1:2], variant_fn=lambda a, c, m: "句",
-            judge_fn=lambda a, case, v, o, m: seen.append(case["owner_notes"]) or {"correct": True, "error": ""})
+            judge_fn=lambda a, case, v, outputs, m: [seen.append(case["owner_notes"]) or {"correct": True, "error": ""} for _ in outputs])
     assert seen and all("不圓" in notes and "<message>" not in notes for notes in seen)
 
 
-def test_a_wrong_verdict_is_looked_at_twice(monkeypatch):
-    wrong = '{"correct": false, "error": "多譯"}'
-    prompts = _judge_with(monkeypatch, wrong, '{"real": false, "why": "是確認過的說法"}')
-    verdict = cmp.judge(app, REVIEWED, "x", "y", "m")
-    assert verdict["correct"] is True and verdict["overturned"] == "多譯" and "多譯" in prompts[1]
-    _judge_with(monkeypatch, wrong, '{"real": true, "why": ""}')
-    assert cmp.judge(app, REVIEWED, "x", "y", "m") == {"correct": False, "error": "多譯", "judge": "m"}
-    _judge_with(monkeypatch, wrong, TimeoutError("offline"))
-    assert cmp.judge(app, REVIEWED, "x", "y", "m")["correct"] is False    # No second opinion: the first one stands.
+def test_translations_of_a_sentence_are_judged_together_once():
+    """「去削皮那站」: the same translation was wrong for one model and right for two others."""
+    asked = []
+
+    def judge(app_module, case, variant, outputs, model):
+        asked.append((variant, tuple(outputs)))
+        return [{"correct": True, "error": ""} for _ in outputs]
+    report = cmp.run(app, limit=8, seed=2, judge_model="j", variant_model="v", configs=CONFIGS,
+                     variant_fn=lambda a, c, m: "句" + c["item_id"], translate_fn=_fake_models([]), judge_fn=judge)
+    assert len(asked) == report["cases"] and all(len(set(outputs)) == len(outputs) == 2 for _v, outputs in asked)
 
 
-def test_overturned_verdicts_are_shown_and_not_counted():
-    report = cmp.run(app, limit=2, seed=1, judge_model="j", variant_model="v", configs=CONFIGS, variant_fn=lambda a, c, m: "句",
-                     translate_fn=_fake_models([]),
-                     judge_fn=lambda a, c, v, o, m: {"correct": True, "error": "", "overturned": "多譯"})
-    assert report["summary"][0]["wrong"] == 0 and len(report["overturned"]) >= 2
+def test_a_wrong_sentence_shows_the_answer_we_expected():
+    report = _run(wrong=lambda model, text: True)
     text = cmp.summary_text(report)
-    assert "改判沒錯的" in text and "原本說：多譯" in text
+    everyday = next(m for m in report["mistakes"] if m["everyday"])
+    assert "應該像：" + cmp._short(everyday["known_target"], 160) in text and "你確認過的類似句：" in text
+    report["mistakes"][0]["unsure"] = True
+    assert "評審第二次看這句又說沒錯，僅供參考" in cmp.summary_text(report)
+    assert report["summary"][0]["wrong"] == report["cases"]                      # Shown, but the count stays.
+
+
+def test_second_requests_are_counted_in_the_report():
+    def translate(app_module, text, src, tgt, provider, model):
+        return dict(_fake_models([])(app_module, text, src, tgt, provider, model), asked_twice=len(text) == 1)
+    counter = iter(range(100))
+    report = cmp.run(app, limit=4, seed=2, judge_model="j", variant_model="v", configs=CONFIGS, translate_fn=translate,
+                     variant_fn=lambda a, c, m: "句" * (next(counter) + 1),
+                     judge_fn=lambda a, c, v, outputs, m: [{"correct": True, "error": ""} for _ in outputs])
+    assert "1 題多問了一次" in cmp.summary_text(report)
 
 
 def test_every_wrong_sentence_is_listed_and_the_conclusion_comes_first():
@@ -399,15 +421,6 @@ def test_a_long_report_is_sent_in_several_messages(monkeypatch):
     app._run_model_compare_and_push("Cx", limit=5)
     texts = [m.text for m in sent[0].messages]
     assert 2 <= len(texts) <= 5 and all(len(t) <= 5000 for t in texts) and "第 179 行" in texts[-1]
-
-
-def test_everyday_messages_are_judged_against_their_reference(monkeypatch):
-    prompts = []
-    monkeypatch.setattr(cmp.learning_eval_live, "_ask",
-                        lambda app_module, model, prompt, max_tokens: prompts.append(prompt) or '{"correct": true, "error": ""}')
-    case = cmp.everyday_cases(1, seed=4)[0]
-    assert cmp.judge(app, case, case["source"], "hasil", "m")["correct"] is True
-    assert case["corrected"] in prompts[0] and "reviewer once found" not in prompts[0]
 
 
 def test_the_exam_stays_unseen():

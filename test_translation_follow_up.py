@@ -61,19 +61,50 @@ def test_words_left_in_the_source_language_are_finished_by_the_same_model(model,
     assert turns[-2] == {"role": "assistant", "content": first} and word in turns[-1]["content"]
 
 
-def test_a_name_may_stay_and_is_asked_about_once(model):
-    said = "Material 宏泰 sudah tiba."
-    assert translate(model, "宏泰的料到了", said, said) == said and len(model.calls) == 2
-    assert app._tl.cacheable is False                              # Readable, but never learned as a translation.
+@pytest.mark.parametrize("answer,sent", [
+    ("Material {宏泰} sudah tiba.", "Material 宏泰 sudah tiba."),
+    ("Material { 宏泰 } sudah tiba.", "Material 宏泰 sudah tiba."),
+])
+def test_a_name_marked_by_the_model_needs_no_question(model, answer, sent):
+    """Asking about every new name took the slowest messages from 2.3 to 3.5 seconds (/比較 60, 2026-12-26)."""
+    assert translate(model, "宏泰的料到了", answer) == sent and len(model.calls) == 1
+    # Known from now on, also when it is not marked.
     said = "Material 宏泰 belum selesai."
     assert translate(model, "宏泰的料還沒好", said) == said and len(model.calls) == 1
 
 
-def test_a_plant_term_is_never_taken_for_a_name(model):
-    term = next(zh for zh in ("天車電子磅秤", "束帶", "異型棒") if zh in app.GLOSSARY_LOOKUP)
+def test_an_unmarked_name_may_stay_and_is_asked_about_once(model):
+    said = "Material 宏泰 sudah tiba."
+    assert translate(model, "宏泰的料到了", said, said) == said and len(model.calls) == 2
+    assert "stays exactly as it is" in model.calls[1]["messages"][-1]["content"]      # Never turned into Latin letters.
+    said = "Material 宏泰 belum selesai."
+    assert translate(model, "宏泰的料還沒好", said) == said and len(model.calls) == 1
+
+
+def test_braces_never_reach_the_reader(model):
+    app._tl.__dict__.clear()
+    assert translate(model, "@All 大家注意", "@All {大家} perhatikan.", "@All Semuanya, mohon perhatikan.").count("{") == 0
+    asked = follow.FollowUp("x", "zh", "id")
+    assert asked.clean('{"segments": [{"unit_id": "s1", "text": "{小明} datang"}]}') == '{"segments": [{"unit_id": "s1", "text": "小明 datang"}]}'
+    assert asked.clean("Insinyur Kepala {[Person1]} dan {__MENTION_0__} datang") == "Insinyur Kepala [Person1] dan __MENTION_0__ datang"
+    # However it is written: twice, full width, around a Latin name, around two names.
+    for answer, sent in (("{{小明}} datang", "小明 datang"), ("｛小明｝ datang", "小明 datang"), ("{Andi} besok cuti", "Andi besok cuti"),
+                         ("{小華 dan 小麗} datang", "小華 dan 小麗 datang"), ('{ "text": "{Andi} cuti" }', '{ "text": "Andi cuti" }')):
+        assert asked.clean(answer) == sent
+    assert follow.kept_as_name("小華") and follow.kept_as_name("小麗")
+    assert follow.FollowUp("代碼 {A1} 壞了", "zh", "id").clean("Kode {A1} rusak") == "Kode {A1} rusak"      # Part of the message.
+    assert follow.FollowUp("x", "id", "zh").clean("{料}") == "{料}"           # Chinese answers are left alone.
+
+
+@pytest.mark.parametrize("term", ["天車電子磅秤", "束帶", "料架", "砂帶"])
+def test_a_plant_word_is_never_taken_for_a_name(model, term):
+    """In the glossary or in the handbook: it is a word, whatever the model says."""
+    assert term in app.GLOSSARY_LOOKUP or term in app.plant_handbook.words()
     said = term + " rusak."
     translate(model, term + "壞了", said, said)
     assert not follow.kept_as_name(term)
+    translate(model, term + "壞了", "{" + term + "} rusak.", said)
+    assert len(model.calls) == 2 and not follow.kept_as_name(term)
 
 
 @pytest.mark.parametrize("source,answer,src,tgt,names", [
@@ -117,8 +148,7 @@ def test_an_unfinished_answer_is_never_remembered(model):
         app._tl.tone, app._tl.group_id = "factory", "C-follow-up"
         return app.translate(text, "zh", "id"), len(model.calls)
     assert ask(left, left) == (left, 2)
-    assert ask(left) == (left, 1)                  # The model is asked again: nothing was stored.
-    follow._names_kept.clear()
+    assert ask(left, left) == (left, 2)            # The model is asked again: nothing was stored.
     assert ask(left, done) == (done, 2)
     assert ask(left) == (done, 0)                  # A finished one is remembered as usual.
 

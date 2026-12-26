@@ -1056,10 +1056,11 @@ def _probable_source_proper_name(token: str, source: str, src_lang: str) -> bool
     ):
         if _whole_word_in_source(t, match.group("names")):
             return True
-    # Ordinary title-case words may be names.  Requiring exact case prevents an
-    # all-caps source word from being converted to title case and escaping.
-    exact = bool(re.search(r'(?<![A-Za-z])' + re.escape(t) + r'(?![A-Za-z])', source or ""))
-    return exact and len(t) >= 2 and t[:1].isupper() and t[1:].islower()
+    # Ordinary title-case words may be names, also when the worker typed the name
+    # in lower case (andi -> Andi).  An all-caps source word that comes back in
+    # title case (BOLEH -> Boleh) is still an untranslated word.
+    written = bool(re.search(r'(?<![A-Za-z])(?:' + re.escape(t) + "|" + re.escape(t.lower()) + r')(?![A-Za-z])', source or ""))
+    return written and len(t) >= 2 and t[:1].isupper() and t[1:].islower()
 
 
 def _immutable_allowed_latin(immutable_literals: Iterable[str]) -> set[str]:

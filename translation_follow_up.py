@@ -5,8 +5,10 @@ sent anyway, because a message may only be translated once (owner's rule, 2026-0
 
 * words still in the source language. "Beri saya 兩雙." (/比較 60, 2026-12-26). For that
   word there is no translation yet. Only names may stay, and the model is the one that
-  can tell 宏泰 (a customer) from 料架 (a rack): what it keeps after being asked is a
-  name and is not asked about again while the program runs.
+  can tell 宏泰 (a customer) from 料架 (a rack). It says so in the answer itself: the
+  handbook asks for a Chinese name in braces, {宏泰}, and the braces are taken off here.
+  Asking about every new name cost a second request; that took the slowest messages
+  from 2.3 to 3.5 seconds.
 * wording the owner has already marked as wrong for this kind of message. One correction
   was promised on 2026-10-21, but the once-only limit refused it every time: 「放了」could
   still be sent as "Sudah diletakkan." although the program knew better.
@@ -23,13 +25,16 @@ import re
 from threading import Lock
 from typing import Callable, Container, Iterable, List, Sequence
 
-FOLLOW_UP_BUILD_ID = "2026-12-26.1-untranslated-words-and-rejected-wording"
+FOLLOW_UP_BUILD_ID = "2026-12-26.2-names-marked-by-the-model"
 
 _HAN_RUN = re.compile(r"[\u3400-\u9fff]+")
 # Whole lower-case words only: codes (BF3), units (kg), buttons (OKGO) and written names pass.
 _LATIN_WORD = re.compile(r"(?<![\w@#/.\-])[a-z]{3,}(?![\w@/])")
 _SYSTEM_WORDS = {"hold", "okgo", "tag", "pmi", "line"}      # Stay as they are, however they are typed.
 _OPAQUE = re.compile(r"https?://\S+|\S+@\S+\.\S+|__[A-Z]+_\w+?__|\[[A-Za-z]+\d+\]|@\S+")
+# {小明}; also {[Person1]} or {Andi}, when a model marks a token or a Latin name as well.
+# A JSON brace is followed by a quotation mark, so structured answers are safe.
+_MARKED_NAME = re.compile(r"[{｛]+\s*([^\s{}｛｝\"][^{}｛｝\"\n]{0,60}?)\s*[}｝]+")
 _ATOM = re.compile(r"\d+(?:[.,:]\d+)*|__[A-Z]+_\w+?__|\[[A-Za-z]+\d+\]")
 _LANGUAGE = {"zh": "Traditional Chinese", "id": "Indonesian", "en": "English", "vi": "Vietnamese", "th": "Thai",
              "ko": "Korean", "tl": "Filipino", "my": "Burmese", "hi": "Hindi"}
@@ -91,8 +96,18 @@ class FollowUp:
                  read: Callable[[str], str] | None = None):
         self._source, self._src, self._tgt, self._names = source, _lang(src), _lang(tgt), tuple(names)
         self._terms = terms                                  # A plant term is never a name.
+        self._chinese_names = self._src == "zh" and self._tgt not in ("zh", "ja")
         self._rejected = rejected or (lambda answer: ())     # Wording the owner marked as wrong.
         self._read = read or (lambda answer: answer)         # Long notices are returned as JSON.
+
+    def clean(self, answer: str) -> str:
+        """The answer as a reader sees it: {小趙} becomes 小趙 and is remembered as a name."""
+        if not self._chinese_names:
+            return answer
+        _keep_as_names(word for marked in _MARKED_NAME.findall(answer) for word in _HAN_RUN.findall(marked)
+                       if word not in self._terms)
+        # Braces the message itself contains are part of it.
+        return _MARKED_NAME.sub(lambda mark: mark[0] if mark[0] in self._source else mark[1], answer)
 
     def _words(self, answer: str) -> List[str]:
         return [word for word in untranslated_words(self._source, self._read(answer), self._src, self._tgt, self._names)
@@ -103,13 +118,14 @@ class FollowUp:
 
     def question(self, answer: str) -> str:
         """The follow-up question, or "" when nothing is known to be wrong."""
-        if not str(answer or "").strip():
+        answer = self.clean(str(answer or ""))
+        if not answer.strip():
             return ""
         words, phrases, parts = self._words(answer), self._phrases(answer), []
         if words:
             source, target = _LANGUAGE.get(self._src, self._src), _LANGUAGE.get(self._tgt, self._tgt)
             parts.append(f"These words in your answer are still {source}: " + ", ".join(words[:12]) + ". The reader "
-                         f"knows only {target}. Keep one only if it is the name of a person, company or customer; "
+                         f"knows only {target}. The name of a person or customer stays exactly as it is; "
                          "translate the others.")
         if phrases:
             parts.append("The plant owner has marked this wording as wrong for this kind of message: "
@@ -119,6 +135,7 @@ class FollowUp:
 
     def better(self, first: str, second: str) -> bool:
         """True when the second answer should replace the first."""
+        first, second = self.clean(str(first or "")), self.clean(str(second or ""))
         old, new = self._read(first), self._read(second)
         # It was asked to finish, not to rewrite: every number and token must still be there.
         need, have = _atoms(old), _atoms(new)

@@ -13,17 +13,19 @@ Each call in a translation is pinned to the model under test and recorded, so
 cost and seconds are what that model actually spent.  The live setup sends each
 sentence to one of those models, so it reuses that model's answer: asking the
 same model twice only adds chance.  One fixed judge, blind to which model wrote
-the output, decides whether the translation would mislead a worker.  It is shown
-what the owner has confirmed about that kind of message - the same notes the
-translator got, and the handbook lines about its words - and every "wrong" is
-looked at a second time: on 2026-12-26 two of the seven mistakes it reported were
-wordings the owner had approved.  A sentence the live setup gets wrong is also
-given to the most expensive model; if that one fails too, the fault is in our
-program or handbook, not in the model.  Nothing is written to any learning or
-memory store and no LINE message is sent from here.
+what, decides whether a translation would mislead a worker.  It reads what the owner
+has confirmed about that kind of message (the notes the translator got, the handbook
+lines about its words, the correct answer) and judges all translations of a sentence
+together, so that equal translations get equal verdicts.  A second look at every
+"wrong" was tried for one run on 2026-12-26: it was not shown the correct answer and
+let four real mistakes through, so it is gone.  A sentence the live setup gets wrong
+is also given to the most expensive model; if that one fails too, the fault is in our
+program, handbook or question, not in the model.  Nothing is written to any learning
+or memory store and no LINE message is sent from here.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -38,7 +40,7 @@ import conversation_context
 import learning_eval_live
 import plant_handbook
 
-COMPARE_VERSION = "2026-12-26.3-judge-knows-the-owner-notes"
+COMPARE_VERSION = "2026-12-26.4-one-verdict-per-meaning"
 USD_TO_TWD = 32.0
 
 # (key, label, provider, model).  provider None = the live routing as configured.
@@ -56,42 +58,33 @@ _EXAM_FILE = Path(__file__).resolve().parent / "translation_exam.json"
 # Used for the monthly estimate when the server has no message log yet.
 ASSUMED_MESSAGES_PER_DAY = 30
 
-# What the owner confirmed; a judge that does not know it marks good work wrong.
+# What the owner confirmed; a judge that does not know it marks good work wrong, or lets a mistake pass.
 PLANT_CONVENTIONS = """These are normal at this plant and are NOT mistakes:
 - pak / bos / mas / bu may be left out; adding a guessed title (班長, 老闆) is a small flaw, not a wrong translation.
 - 吊 may be translated without naming a crane when the Chinese does not name one.
-- Intake (入, 入庫) and target numbers are tons even if the Chinese leaves the unit out.
-- 放 with a bundle, work order or ID and no place means releasing its data; 480, 490, 422, 452, 453 are stations."""
+- 放 with a bundle, work order or ID and no place means releasing its data; 480, 490, 422, 452, 453 are stations.
+These ARE mistakes at this plant:
+- a target or intake figure without "ton": it is tons even if the Chinese leaves the unit out.
+- the name of a person or customer in other letters than in the message (小明 written as Xiaoming)."""
 
-_SETTING = """You check machine translations for a Taiwan stainless-steel factory LINE group
+JUDGE_PROMPT = """You check machine translations for a Taiwan stainless-steel factory LINE group
 (Traditional Chinese <-> Indonesian). Workers act on these translations.
 
-%s"""
+%s
 
-REFERENCE_PROMPT = _SETTING + """
-
-Message: %s
-A correct translation: %s
-Translation to judge: %s
-
-Is the translation to judge correct enough that a worker would understand and act correctly?
-It may use other words than the correct one. Mark it wrong if it gets wrong (or drops) the
-action, the object, a number or unit, who / which station, negation, a condition, a request vs
-a statement, or time. Ignore style and word choice that keeps the meaning.
-Reply with JSON only: {"correct": true or false, "error": "<if wrong: what is wrong, in Traditional Chinese, under 20 characters>"}"""
-
-SECOND_LOOK_PROMPT = _SETTING + """
+%s
 
 Message: %s
-Translation: %s
-A first reviewer calls this translation wrong: %s
 
-Read the message and the translation yourself, then decide whether that error is real. It is
-real only if a worker reading the translation would get the action, object, number, place,
-person, time, negation, condition or reason wrong. It is not real if the translation follows
-what the owner confirmed above, if the reviewer misread the message or the translation, or if
-it is only about style or a harmless detail.
-Reply with JSON only: {"real": true or false, "why": "<in Traditional Chinese, under 25 characters>"}"""
+Translations to judge:
+%s
+
+For each translation: would a worker who reads only this translation understand and act correctly?
+It may use other words than the correct one. Mark it wrong if it gets wrong (or drops) the action,
+the object, a number or unit, who / which station, negation, a condition, a request vs a statement,
+or time, or if it breaks a rule above. Ignore style and word choice that keeps the meaning.
+Translations that say the same thing get the same verdict.
+Reply with JSON only: {"verdicts": [{"n": 1, "correct": true or false, "error": "<if wrong: what is wrong, in Traditional Chinese, under 20 characters>"}]}"""
 
 
 def everyday_cases(limit: int, seed: Optional[int] = None) -> List[Dict[str, Any]]:
@@ -104,25 +97,6 @@ def everyday_cases(limit: int, seed: Optional[int] = None) -> List[Dict[str, Any
     return [{"id": i["id"], "item_id": i["id"], "source": i["source"], "corrected": i["reference"],
              "original": "", "reason": "", "src_lang": i["src"], "tgt_lang": i["tgt"], "everyday": True}
             for i in mixed[:max(0, int(limit))]]
-
-
-JUDGE_PROMPT = _SETTING + """
-
-Background - a reviewer once found this kind of mistake in a similar message:
-Earlier message: %s
-Wrong translation: %s
-Correct translation: %s
-Reviewer's reason: %s
-
-Now judge THIS translation of a DIFFERENT message:
-Message: %s
-Translation: %s
-
-Is the translation correct enough that a worker would understand and act correctly?
-Mark it wrong if it gets wrong (or drops) the action, the object, a number or unit,
-who / which station, negation, a request vs a statement, time, or the kind of trap
-described above. Ignore style and word choice that keeps the meaning.
-Reply with JSON only: {"correct": true or false, "error": "<if wrong: what is wrong, in Traditional Chinese, under 20 characters>"}"""
 
 
 def available_configs(has_key: Optional[Callable[[str], bool]] = None,
@@ -187,7 +161,7 @@ def translate_with(app, text: str, src: str, tgt: str, provider: Optional[str], 
             "owner_notes": owner_notes(next((c["request"] for c in calls if c.get("request")), "")),
             "models": sorted({c["model"] for c in answered if c.get("model")}),
             "live_model": next((c["live_model"] for c in calls if c.get("live_model")), ""),
-            "calls": len(calls), "errors": errors}
+            "calls": len(calls), "asked_twice": len(answered) > 1, "errors": errors}
 
 
 # A judge from another company than the models under test avoids self-preference.
@@ -203,68 +177,67 @@ def pick_judge(has_key=None, blocked=None) -> tuple:
     return None, ai_provider.DEFAULT_OPENAI_UPGRADE_MODEL
 
 
-def _ask_json(app, model: str, prompt: str, provider: Optional[str], key: str) -> Dict[str, Any]:
-    """The judge's JSON answer; ``key`` must be a boolean."""
+def _background(case: Dict[str, Any]) -> str:
+    if case.get("everyday"):
+        return "A correct translation: " + case["corrected"]
+    return ("Background - a reviewer once found this kind of mistake in a similar message. The translations must not "
+            "make it again:\nEarlier message: %s\nWrong translation: %s\nCorrect translation: %s\nReviewer's reason: %s"
+            % (case["source"], case["original"] or "(not recorded)", case["corrected"], case["reason"] or "(none)"))
+
+
+def _ask_judge(app, model: str, prompt: str, provider: Optional[str], count: int) -> List[Dict[str, Any]]:
     # Reasoning models spend part of max_completion_tokens thinking before the
     # JSON appears; a tight cap returns an empty answer.
     token = ai_provider._FORCED_ROUTE.set((provider, model) if provider else None)
     try:
-        text = learning_eval_live._ask(app, model, prompt, 1200)
+        text = learning_eval_live._ask(app, model, prompt, 1200 + 200 * count)
     finally:
         ai_provider._FORCED_ROUTE.reset(token)
-    data = json.loads(text[text.find("{"):text.rfind("}") + 1])
-    if not isinstance(data.get(key), bool):
+    rows = {row.get("n"): row for row in json.loads(text[text.find("{"):text.rfind("}") + 1])["verdicts"]}
+    verdicts = [rows[n] for n in range(1, count + 1)]
+    if not all(isinstance(row.get("correct"), bool) for row in verdicts):
         raise ValueError("judge did not return a boolean verdict")
-    return data
+    return [{"correct": row["correct"], "error": "" if row["correct"] else str(row.get("error") or "")[:40], "judge": model}
+            for row in verdicts]
 
 
-def judge(app, case: Dict[str, Any], variant: str, output: str, model: str,
-          provider: Optional[str] = None) -> Dict[str, Any]:
-    rules, message = PLANT_CONVENTIONS, learning_eval_live.judge_input(case, variant)
+def judge(app, case: Dict[str, Any], variant: str, outputs: List[str], model: str,
+          provider: Optional[str] = None) -> List[Dict[str, Any]]:
+    """One verdict per translation; all translations of a sentence are judged side by side."""
+    rules = PLANT_CONVENTIONS
     handbook = plant_handbook.excerpt(variant, case.get("src_lang"), case.get("tgt_lang"))
     if handbook:
         rules += "\n\nWhat words in this message mean at this plant (from its handbook):\n" + handbook
     if case.get("owner_notes"):
         rules += ("\n\nThe plant owner has confirmed the following for messages like this one. A translation that "
                   "follows it is right, whatever you would have written:\n" + case["owner_notes"])
-    if case.get("everyday"):
-        prompt = REFERENCE_PROMPT % (rules, variant, case["corrected"], output)
-    else:
-        prompt = JUDGE_PROMPT % (rules, case["source"], case["original"] or "(not recorded)", case["corrected"],
-                                 case["reason"] or "(none)", message, output)
+    prompt = JUDGE_PROMPT % (rules, _background(case), learning_eval_live.judge_input(case, variant),
+                             # Tagged, not numbered: a notice has numbered lines of its own.
+                             "\n".join(f'<translation n="{n}">\n{output}\n</translation>' for n, output in enumerate(outputs, 1)))
     failures = []
     for cand_provider, candidate in ((provider, model), (None, app.pick_model("評分"))):
         try:
-            data = _ask_json(app, candidate, prompt, cand_provider, "correct")
+            return _ask_judge(app, candidate, prompt, cand_provider, len(outputs))
         except Exception as exc:
             failures.append(f"{candidate}:{type(exc).__name__}")
-            continue
-        verdict = {"correct": data["correct"], "error": str(data.get("error") or "")[:40], "judge": candidate}
-        if verdict["correct"]:
-            return verdict
-        try:
-            second = _ask_json(app, candidate, SECOND_LOOK_PROMPT % (rules, message, output, verdict["error"] or "(no reason given)"),
-                               cand_provider, "real")
-        except Exception:
-            return verdict                       # No second opinion: the first one stands.
-        return verdict if second["real"] else dict(verdict, correct=True, error="", overturned=verdict["error"])
-    return {"correct": None, "error": "judge error: " + ", ".join(failures)}
+    return [{"correct": None, "error": "judge error: " + ", ".join(failures)}] * len(outputs)
 
 
-def _grade(app, case, variant, res, judge_fn, judge_model, judge_provider, known):
-    """One verdict per distinct translation of a sentence."""
-    out = res.get("output") or ""
-    if not out or out.startswith("[error"):
+def _verdicts(app, case, variant, results, judge_fn, judge_model, judge_provider) -> Dict[str, Dict[str, Any]]:
+    """The verdict for every setup's translation of one sentence."""
+    usable = lambda res: bool(res.get("output")) and not res["output"].startswith("[error")
+    # Sorted by a digest: neither the order of the setups nor the length gives anything away.
+    outputs = sorted({res["output"] for res in results.values() if usable(res)}, key=lambda o: hashlib.sha256(o.encode()).digest())
+    extra = (judge_provider,) if judge_fn is judge else ()
+    judged = dict(zip(outputs, judge_fn(app, case, variant, outputs, judge_model, *extra))) if outputs else {}
+
+    def verdict(res):
+        if usable(res):
+            return judged[res["output"]]
         reason = (res.get("errors") or [""])[0]
         return {"correct": False, "error": ("模型沒有回應" + (f"（{reason}）" if reason else ""))
-                if out.startswith("[error") else "沒有譯文"}
-    if out not in known:
-        verdict = (judge_fn(app, case, variant, out, judge_model, judge_provider)
-                   if judge_fn is judge else judge_fn(app, case, variant, out, judge_model))
-        if verdict.get("correct") is None:
-            return verdict
-        known[out] = verdict
-    return known[out]
+                if (res.get("output") or "").startswith("[error") else "沒有譯文"}
+    return {key: verdict(res) for key, res in results.items()}
 
 
 def _chance(fixes: int, breaks: int) -> float:
@@ -312,9 +285,7 @@ def run(app, limit: int = 40, seed: Optional[int] = None, judge_model: Optional[
             skipped += 1
     per: Dict[str, Dict[str, Any]] = {key: {"label": label, "rows": []} for key, label, _p, _m in configs}
     mistakes: List[Dict[str, Any]] = []
-    overturned: List[Dict[str, Any]] = []
     for case, variant in cases:
-        verdicts: Dict[str, Any] = {}
         results: Dict[str, Dict[str, Any]] = {}
         with conversation_context.scope(learning_eval_live.exam_snapshot(case, variant)):
             for key, _label, provider, model in sorted(configs, key=lambda c: c[2] is None):
@@ -326,14 +297,16 @@ def run(app, limit: int = 40, seed: Optional[int] = None, judge_model: Optional[
                 results[key] = shared or translate_fn(app, variant, case["src_lang"], case["tgt_lang"], provider, model)
         # Every model got the same notes; the judge reads them too.
         case = dict(case, owner_notes=next((r["owner_notes"] for r in results.values() if r.get("owner_notes")), ""))
+        verdicts = _verdicts(app, case, variant, results, judge_fn, judge_model, judge_provider)
         for key, _label, _provider, _model in configs:
-            verdict = _grade(app, case, variant, results[key], judge_fn, judge_model, judge_provider, verdicts)
+            verdict = verdicts[key]
             per[key]["rows"].append({"id": case["item_id"], "variant": variant, "src": case["src_lang"],
                                      "everyday": bool(case.get("everyday")),
                                      "previous": case.get("exam_previous", ""), **results[key], **verdict})
         rows = {key: per[key]["rows"][-1] for key, *_ in configs}
         if any(row.get("correct") is False for row in rows.values()):
-            mistake = {"id": case["item_id"], "source": variant, "strongest": None, "answers": [],
+            mistake = {"id": case["item_id"], "source": variant, "strongest": None, "unsure": False, "answers": [],
+                       "everyday": bool(case.get("everyday")), "known_source": case["source"], "known_target": case["corrected"],
                        "live": rows.get("current", {}).get("correct") is False}
             for key, _label, _provider, _model in configs:
                 row = rows[key]
@@ -346,11 +319,12 @@ def run(app, limit: int = 40, seed: Optional[int] = None, judge_model: Optional[
             if translate_fn is translate_with and mistake["live"]:
                 with conversation_context.scope(learning_eval_live.exam_snapshot(case, variant)):
                     strongest = translate_fn(app, variant, case["src_lang"], case["tgt_lang"], *STRONGEST[:2])
-                mistake["strongest"] = _grade(app, case, variant, strongest, judge_fn, judge_model,
-                                              judge_provider, verdicts).get("correct")
+                # Judged next to the live answer, so that the same words cannot be wrong once and right once.
+                again = _verdicts(app, case, variant, {"live": results["current"], "strongest": strongest},
+                                  judge_fn, judge_model, judge_provider)
+                mistake["strongest"] = again["strongest"].get("correct")
+                mistake["unsure"] = again["live"].get("correct") is True      # Shown, never used to change the count.
             mistakes.append(mistake)
-        overturned += [{"id": case["item_id"], "source": variant, "output": out, "claim": verdict["overturned"]}
-                       for out, verdict in verdicts.items() if verdict.get("overturned")]
     summary = []
     for key, label, provider, model in configs:
         rows = per[key]["rows"]
@@ -376,6 +350,7 @@ def run(app, limit: int = 40, seed: Optional[int] = None, judge_model: Optional[
             "p50_seconds": round(statistics.median(secs), 2) if secs else 0.0,
             "p95_seconds": round(sorted(secs)[math.ceil(len(secs) * .95) - 1], 2) if secs else 0.0,
             "calls": sum(r.get("calls", 0) for r in rows),
+            "asked_twice": sum(bool(r.get("asked_twice")) for r in rows),
             "priced": len(priced),
             "directions": {lang: {"scored": sum(r["src"] == lang for r in scored),
                                   "wrong": sum(r["src"] == lang and not r["correct"] for r in scored)}
@@ -406,7 +381,7 @@ def run(app, limit: int = 40, seed: Optional[int] = None, judge_model: Optional[
         usage = None
     return {"version": COMPARE_VERSION, "ts": int(time.time()), "cases": len(cases), "skipped": skipped,
             "judge_model": judge_model, "judge_provider": judge_provider, "summary": summary, "rows": per,
-            "mistakes": mistakes, "overturned": overturned, "skipped_models": skipped_models, "usage": usage,
+            "mistakes": mistakes, "skipped_models": skipped_models, "usage": usage,
             "monthly": _monthly(summary, usage)}
 
 
@@ -434,10 +409,15 @@ def _mistake_lines(report: Dict[str, Any]) -> List[str]:
             if answer["correct"] is False:
                 lines.append(f"　{''.join(marks[k] for k in answer['keys'])} {_short(answer['output'], 220)}"
                              + (f"\n　→ {answer['error']}" if answer["error"] else ""))
+        if mistake.get("known_target"):
+            lines.append("　" + (f"應該像：{_short(mistake['known_target'], 160)}" if mistake.get("everyday") else
+                                f"你確認過的類似句：{_short(mistake['known_source'], 60)} → {_short(mistake['known_target'], 110)}"))
+        if mistake.get("unsure"):
+            lines.append("　評審第二次看這句又說沒錯，僅供參考。")
         everyone = all(a["correct"] is False for a in mistake["answers"])
         if everyone and mistake["strongest"] is not True:
             lines.append("　每個模型都錯" + ("，最貴的 Sol 也錯" if mistake["strongest"] is False else "")
-                         + "：問題在程式或手冊，換模型沒有用。")
+                         + "：問題多半在程式、手冊或考題，換模型沒有用。")
         elif mistake["strongest"] is not None:
             lines.append("　換最貴的 Sol：" + ("這題會對。" if mistake["strongest"] else "也錯。"))
     if others:
@@ -446,10 +426,6 @@ def _mistake_lines(report: Dict[str, Any]) -> List[str]:
         wrong = [a for a in mistake["answers"] if a["correct"] is False]
         lines.append(f"・{''.join(marks[k] for a in wrong for k in a['keys'])} {_short(mistake['source'], 60)} → "
                      + "、".join(dict.fromkeys(a["error"] or "錯" for a in wrong)))
-    if report.get("overturned"):
-        lines += ["", f"評審先說錯、對照你確認過的規則後改判沒錯的 {len(report['overturned'])} 句（不算錯）："]
-        lines += [f"・{_short(row['source'], 60)} → {_short(row['output'], 80)}（原本說：{row['claim']}）"
-                  for row in report["overturned"]]
     return lines
 
 
@@ -489,7 +465,8 @@ def summary_text(report: Dict[str, Any], version: str = "") -> str:
             spent, total = s.get("spent_usd") or {}, sum((s.get("spent_usd") or {}).values())
             share = lambda m: f"（占費用 {round(100 * spent.get(m, 0.0) / total)}%）" if total and len(s["models"]) > 1 else ""
             lines.append("　實際用到：" + "、".join(f"{m}×{c}{share(m)}" for m, c in
-                                                sorted(s["models"].items(), key=lambda kv: -kv[1])[:3]))
+                                                sorted(s["models"].items(), key=lambda kv: -kv[1])[:3])
+                         + (f"；{s['asked_twice']} 題多問了一次" if s.get("asked_twice") else ""))
         if s.get("judge_failed"):
             lines.append(f"　⚠ 評審失敗 {len(s['judge_failed'])} 題：{s['judge_failed'][0][:60]}")
         if s.get("no_response"):

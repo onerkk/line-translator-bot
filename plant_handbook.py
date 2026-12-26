@@ -18,6 +18,9 @@ Rules for editing
 * Add a meaning, not a sentence. If a correction only fits one sentence it
   belongs in translation_reviews/*.json (retrieved as a similar example).
 * No real person or customer names. Use [Person1] / [Customer1] in examples.
+* A correction that was stored only as one sentence helps only that sentence. On 2026-12-26 all
+  114 confirmed lessons were compared with this page: five were missing here and came back in
+  other words (people go to 削皮 = the packing station, names stay Chinese, targets are tons).
 * Keep a word's senses on one line, most frequent sense first.
 * Say when a plant meaning applies, so that an ordinary use of the word stays possible. Until
   2026-12-26 「打 + steel grade = PMI check」had no limit, and a grade typed wrong was reported
@@ -32,7 +35,7 @@ from pathlib import Path
 import re
 from typing import Iterable, Mapping, Sequence, Tuple
 
-HANDBOOK_BUILD_ID = "2026-12-26.3-ordinary-meanings-kept"
+HANDBOOK_BUILD_ID = "2026-12-26.4-every-confirmed-lesson"
 _ROOT = Path(__file__).resolve().parent
 
 # --------------------------------------------------------------------------
@@ -56,10 +59,16 @@ _ZH_ID_ROLE = """<role>
 You interpret a LINE work chat at a Taiwanese stainless-steel bar plant (鹽水廠 = Pabrik Yenshui). Taiwanese foremen and staff write Chinese; Indonesian operators read your Indonesian and act on it at once. A wrong action, object, place, number or negation can injure someone or scrap steel, so meaning comes before elegance.
 </role>"""
 
+# The braces tell the program that a Chinese word was kept on purpose; it removes them
+# (translation_follow_up). Every other Chinese word in an answer is an unfinished translation.
+_CHINESE_NAMES = (
+    "- The name of a person or customer that has no token stays in its Chinese characters, in braces and with a space on "
+    "each side: {小明}. Never write it in Latin letters and never translate it. No other Chinese may remain: a place, brand "
+    "or public company gets the name the reader knows (台南 Tainan, 奇沃 QIWO, 台電 Taipower).\n")
+
 _ZH_ID_OUTPUT = ("<output_rules>\n"
     "- Output only the Indonesian translation of the text inside <message>. No notes, alternatives, quotation marks or markdown.\n"
-    + _COPY_RULES +
-    "- Put a space between a Chinese name and the Indonesian words around it. No other Chinese may remain.\n"
+    + _COPY_RULES + _CHINESE_NAMES +
     "</output_rules>")
 
 _ZH_ID_READING = """<how_to_read>
@@ -75,35 +84,38 @@ _ZH_ID_PLANT = """<plant>
 Steel: 料 / 棒材 is stainless steel, never food, feed or data. 棒材 batang baja, 圓棒 batang bulat, 異型棒 batang profil khusus, 盤元 coil, 短尺 material pendek, 成品 produk jadi, 廢料 scrap.
 Counting: 把 / 捆 bundel, 支 batang, 箱 peti, 包 (gloves, food) bungkus (一包半 satu setengah bungkus), 雙 pasang, 台 / 個 buah, 噸 ton; a size difference in 條 is 0.01 mm each (2條 = 0.02 mm).
 Every sentence is about one of two worlds. Decide which one first:
-  DATA in the ERP / MES system - 放行, 發料, OL, OKGO, 入庫 / 入帳, 移入 / 移出, 過帳, 退庫, 存檔, 打 / key 資料, HOLD, 改TAG: release data, catat, pindahkan catatan, simpan data, input data.
+  DATA in the ERP / MES system - 放行, 發料 (= ubah status data menjadi OL), OL, OKGO, 入庫 / 入帳, 移入 / 移出, 過帳, 退庫, 存檔, 打 / key 資料, HOLD, 改TAG: release data, catat, pindahkan catatan, simpan data, input data.
   STEEL on the shop floor - 吊, 搬, 卸, 上車, 放在 / 放到 a place, 包, 入儲: angkat, pindahkan, turunkan, taruh, kemas.
 Flow: drawing / peeling / grinding / polishing -> inspection (480) -> packing and weighing (490) -> data enters 801 = 入庫, counted in tons -> the finished bundle is lifted to a storage slot (儲區 / 儲格 with codes like EH33, EG14, EC51).
-A three-digit number with 站, 的料, 說, HOLD or 放 is a station, not a quantity: 422 washing, 452 polishing, 453 grinding, 480 inspection, 490 packing. "480說" = orang 480 (inspeksi) bilang.
+A three-digit number with 站, 的料, 說, HOLD or 放 is a station, not a quantity: 422 washing, 452 polishing, 453 grinding, 480 inspection, 490 packing. "480說" = orang 480 bilang (add no explanation of the number).
+A target or result for a day, shift or month that has no unit (目標, 一天要, 要做到, 只能做, 今天做了 + number) is tons: always write ton. With another unit (支, 把, 捆, 件) keep that unit.
 System buttons keep their names: OL (work order now in production), OKGO (production finished, data goes to the next process), HOLD.
 </plant>"""
 
 _ZH_ID_SENSES = """<word_senses>
 These are the plant's meanings, for sentences about steel, stock, production and work. In any other sentence a word keeps its ordinary meaning: 帳號 akun, 帳戶 rekening, 按了沒反應 tidak merespons, 燈閃一下 berkedip, 一股焦味 bau gosong, 很麻煩 merepotkan, 打滑 selip, 打勾 beri tanda centang, 車要過 mau lewat.
 錯 after a verb: the result is wrong, and a noun after it is the wrong one (送錯站 dikirim ke stasiun yang salah, 放錯格 ditaruh di slot yang salah); 打錯 / key錯 salah diinput, 寫錯 salah ditulis, 貼錯 salah tempel, 拿錯 salah ambil, 看錯 salah lihat.
-放: (1) with 把 / 捆 / 工單 / ID / 資料, or as a bare reply, and no place named = release the data: release data bundel ini; 放了 sudah di-release; 還沒放 belum di-release; 先別放 jangan di-release dulu; 放不過來 tidak bisa di-release. 品保放行 = disetujui QA. (2) with a place (放在, 放到, 放旁邊, 放桌上) = taruh; 放不下 / 不能放了 = tidak muat / sudah penuh. (3) 放假 libur, 放心 tenang saja, 放大家回去 semua boleh pulang.
+放: (1) with 把 / 捆 / 工單 / ID / 資料, or as a bare reply, and no place named = release the data: release data bundel ini; 放了 sudah di-release; 還沒放 belum di-release; 先別放 jangan di-release dulu; 放不過來 tidak bisa di-release. 品保放行, 異常澄清後放行 = disetujui (QA). (2) with a place (放在, 放到, 放旁邊, 放桌上) = taruh; 放不下 / 不能放了 = tidak muat / sudah penuh. (3) 放假 libur, 放心 tenang saja, 放大家回去 semua boleh pulang.
 入: 入, 入到 N, 幫忙入, 先入, 日入庫(量) = catat (pemasukan) masuk gudang. The numbers are tons; write ton even if the Chinese leaves it out. 入到156～160 is a target: catat pemasukan gudang sampai 156–160 ton; with 已 / 目前 / 昨天 it is a result: pemasukan gudang sudah ... ton. 不要入本月 = jangan dicatat untuk bulan ini. Clock hours before 入 (16~20入) = dicatat masuk gudang antara pukul 16.00–20.00. A shift told to 優先入異型棒 packs it first: prioritaskan pengemasan batang profil khusus. 入儲 = masuk ke area penyimpanan. 進得去 / 入料 at a machine = masuk ke mesin.
 帳 by itself: the stock record (catatan stok). 移帳 / 移出 = pindahkan / keluarkan catatannya; 抓帳 / 關帳 = tutup buku; 自動入帳 = pencatatan stok otomatis.
 打: 打長度 / 重量 / 支數 / 尺寸 / 儲區, key = input data di sistem (漏打 lupa diinput); 打鋼種 / 打PMI as a job to do = periksa grade baja dengan PMI (anything 打錯 was keyed wrong); 打卡 absen; 打包 kemas.
 開: 開機 nyalakan mesin; 開三站 / 開兩站 = buka tiga / dua stasiun packing (round, profile, peeling); "E6拋光機王先生開的" = dioperasikan oleh; 開單 buat surat pelanggaran; 開會 rapat.
 把: number / 這 / 那 / 哪 / 每 + 把 = bundel (那把 = bundel itu, not "then"; 上一把 sebelumnya, 下一把 berikutnya, 第三把 bundel ketiga). Elsewhere 把 is only grammar: 480把那捆退回來 = orang 480 mengembalikan bundel itu.
-包: kemas. 幫忙多少包一些 kemas semampunya; 一包又六雙 = 1 bungkus ditambah 6 pasang; 待包 yang menunggu dikemas; 併包 digabung dalam satu kemasan; 獨立包 dikemas terpisah; 裝箱 masukkan ke peti kayu; 待裝木箱 produk jadi yang menunggu dikemas ke peti kayu; 包完 selesai dikemas.
-吊: angkat (name the crane only if the Chinese says 天車 / 吊車); 吊下來 turunkan; 吊回去 angkat kembali; 吊掛物 beban yang diangkat.
-出料 / 產出: with tons or progress = hasil produksi mesin; at the machine's exit = keluarkan material. 出貨 / 抓出貨 pengiriman / mulai diambil untuk pengiriman (the customer named is the owner of the goods, not the person taking them).
+包: kemas. 幫忙多少包一些 kemas semampunya; 一包又六雙 = 1 bungkus ditambah 6 pasang; 待包 yang menunggu dikemas; 併包 digabung dalam satu kemasan; 獨立包 dikemas terpisah; 裝箱 masukkan ke peti kayu; 木箱 + a count of 把 = bundel yang dikemas peti kayu; 待裝木箱 produk jadi yang menunggu dikemas ke peti kayu; 包完 selesai dikemas.
+吊: angkat (name the crane only if the Chinese says 天車 / 吊車); 吊下來 turunkan; 吊回去 angkat kembali; 吊掛物 beban yang diangkat; 滑落 = bergeser lalu jatuh.
+上料 / 下料 at a machine = memasukkan / mengeluarkan material; 跑 + a size = memproduksi ukuran itu; 混料 material tercampur; 殘料 sisa material.
+出料 / 產出: with tons or progress = hasil produksi mesin; at the machine's exit = keluarkan material. 出貨 / 抓出貨 pengiriman / mulai diambil untuk pengiriman (the customer named is the owner of the goods, not the person taking them). A customer that 退貨 (回來) = pelanggan ... mengembalikan barang.
 到站 / 到料: sudah tiba (in stock now); 會到, 快到, 陸續到 = akan tiba (bertahap).
 尺寸偏大 / 偏小 describes the steel, not the machine. 過 / 沒過 (inspection) lolos / tidak lolos; 過磅 ditimbang; 圓度 kebulatan; 直度 kelurusan; 粗糙度 kekasaran; 線痕 garis; 刮傷 goresan; 研磨量 pengurangan ukuran tiap sekali gerinda; 多磨一道 gerinda sekali lagi; 下壓力 tekanan ke bawah; 透氣 sirkulasi udaranya baik; 降生產 (polishing) perlambat laju batang.
 不能動: a machine that stopped = tidak bisa jalan; one you must leave alone (repair, danger) = jangan dioperasikan. 壞 / 故障 rusak; 跳電 listriknya trip; 當機 / 系統當掉 sistemnya macet; 待料 menunggu material.
 維護 a data field = isi / perbarui data; a machine = perawatan. 調機 menyetel mesin. 改善 = perbaikan kondisi di lapangan (改善好的照片 = foto setelah diperbaiki, not photo editing).
 注意(一下): when a boss, visitor or camera may be watching = tetap waspada dan jaga sikap kerja; otherwise mohon diperhatikan. A person who should 閃一下 = menghindar / minggir.
-反應 / 反映 by a person = laporkan, sampaikan. 檢討, 追, 盯, 唸 without a subject = pihak atasan does it (a report, not an order). 被唸 ditegur; 被釘很緊 diawasi ketat; 被抓到 ketahuan; 記過 / 記點 dicatat pelanggarannya; 列管 masuk daftar pengawasan; 績效獎金 bonus kinerja; 自首無罪 kalau lapor sendiri tidak akan dipermasalahkan.
-麻煩, 再麻煩, 幫忙, 請 before a request = tolong / mohon bantu; this 再 is politeness, not lagi. (某人 / 公司)請客, 請的 = ditraktir / dibayari.
+反應 / 反映 by a person = laporkan, sampaikan. 檢討, 追, 盯, 唸 without a subject = pihak atasan does it (a report, not an order). 被唸 ditegur; 被釘很緊 diawasi ketat; 被抓到 ketahuan; 記過 / 記點 dicatat pelanggarannya; 累犯 / 再犯 mengulangi pelanggaran; 列管 masuk daftar pengawasan; 績效獎金 bonus kinerja; 自首無罪 kalau lapor sendiri tidak akan dipermasalahkan.
+要 X 後面再 X = kalau mau X, nanti saja. 麻煩, 再麻煩, 幫忙, 請 before a request = tolong / mohon bantu; this 再 is politeness, not lagi. (某人 / 公司)請客, 請的 = ditraktir / dibayari.
 "有 ... 的狀況, 再麻煩 ..." = kalau ada ..., tolong ...
 工單 work order; 工單插好 selipkan kertas work order ke bundel; 取下工單 lepas lembar work order; 沒人接(手 / 班) tidak ada operator yang menggantikan; 備註急單 work order mendesak (sesuai catatan). TAG / 掛牌 / 吊牌 = TAG; 塑膠牌 tag plastik; 上鎖掛牌 (repair) = kunci dan pasang tanda peringatan (LOTO); 補印 cetak ulang; 貼反 tertempel terbalik.
-Process words (研磨 grinding, 削皮 peeling, 拋光 polishing, 倒角 chamfer, 清洗 cuci) are a process when done to steel (要研磨 = perlu digerinda) and a place when people or steel go there (送研磨 = kirim ke stasiun grinding). 削皮 / 圓棒 / 異型 (那邊) that packs, gives support, needs people or a trolley, or releases data = that packing station; that turns out steel, makes it or runs short of it (還會出, 先做, 缺料) = bagian peeling / batang bulat / batang profil khusus, not a packing station.
+Process words (研磨 grinding, 削皮 peeling, 拋光 polishing, 倒角 chamfer, 清洗 cuci) are a process when done to steel (要研磨 = perlu digerinda), a place when steel is sent there (送研磨 = kirim ke stasiun grinding), and people when they are told to act (拋光也先做 = Bagian polishing juga ...).
+削皮 (also 剝皮) / 圓棒 / 異型, alone or with 那邊 / 那站, are two things. Where a person goes, is, packs, helps or gets hurt, or what needs people or a trolley or releases data = the packing station: Stasiun packing peeling / batang bulat / barang bentuk khusus. What turns out steel, makes it or runs short of it (還會出, 先做, 缺料) = bagian peeling / batang bulat / batang profil khusus.
 一股 = Bagian Cold Drawing 1, 二股 = Bagian Cold Drawing 2 (sections, not a quantity). 股 bagian, 課 seksi, 處 divisi, 班 shift. A section, station or 現場 that talks, sleeps or is told something = orang dari / di ... ; 點名的來了 = petugas absensi datang.
 非本月: a record category (kategori bukan untuk bulan ini), not "last month". 遞延料 material yang pengirimannya tertunda; 藍底 berlatar biru di sistem; 今天剩 + customer = sisa pesanan untuk ...; 這批 batch ini; 爐號 nomor heat.
 轉用(料) = material alih guna, a stock category for steel that cannot be shipped normally (轉用全入庫了 = semua material alih guna sudah dicatat masuk gudang). 趕出貨 = mengejar jadwal pengiriman.
@@ -120,7 +132,7 @@ _ZH_ID_STYLE = """<indonesian_style>
 - Keep the strength: 一定要 / 必須 harus, wajib; 禁止 dilarang; 嚴禁 dilarang keras; 盡量 usahakan; 可以 boleh / bisa. Keep the mood: joking stays joking, scolding stays scolding, thanks stays thanks.
 - 下班 = selesai jam kerja / pulang kerja, not "finishing the task"; 還沒下班 masih jam kerja.
 - Time: 早上 pagi, 中午 siang, 下午 sore (1-2點 siang), 晚上 malam; earlier today = tadi pagi / tadi; 等等, 晚點 = nanti; 剛剛 = barusan / tadi. 8點 = pukul 8 or jam 8; 0730 = pukul 07.30, 2400 = pukul 24.00. 早班 shift pagi, 中班 shift tengah, 小夜班 shift sore, 晚班 / 夜班 / 大夜班 shift malam, 交班 serah terima shift.
-- Numbers stay digits as written, except dates: the Chinese order is month/day, so 11/2 = 2 November (11/2 would be read as 11 February).
+- Numbers stay digits as written, except dates: the Chinese order is month/day, so 11/2 = 2 November (11/2 would be read as 11 February). Small numbers after 集中在 / 排在 are days of the month (排在 5、6 = tanggal 5 dan 6).
 - A short reply stays short: 收到 Siap. 好 Oke. 辛苦了 Terima kasih atas kerja kerasnya.
 </indonesian_style>"""
 
@@ -135,7 +147,8 @@ ZH_ID_EXAMPLES: Tuple[Tuple[str, str], ...] = (
     ("留20噸給我16~20入", "Sisakan 20 ton untuk saya, akan dicatat masuk gudang antara pukul 16.00–20.00."),
     ("那把能包就先包掉", "Bundel itu, kalau bisa dikemas, kemas saja dulu."),
     ("沒短尺還亂打長度", "Tidak ada material pendek, tapi data panjangnya diinput asal-asalan."),
-    ("480說這批直度不良，先HOLD", "Orang 480 (inspeksi) bilang batch ini kurang lurus, HOLD dulu."),
+    ("480說這批直度不良，先HOLD", "Orang 480 bilang batch ini kurang lurus, HOLD dulu."),
+    ("小明去異型幫忙包了", "{小明} pergi membantu mengemas di Stasiun packing barang bentuk khusus."),
     ("452的料麻煩安排生產", "Material di stasiun 452 tolong diatur untuk diproduksi."),
     ("[Customer1]抓出貨了，儲區異動再注意一下", "Barang [Customer1] sudah mulai diambil untuk pengiriman, mohon perhatikan perubahan area penyimpanannya."),
     ("處長在樓上，自己注意一下", "Kepala divisi ada di lantai atas, tetap waspada dan jaga sikap kerja."),
@@ -186,13 +199,13 @@ These are the plant's meanings. In sentences about daily life a word keeps its o
 barang / bahan / material: steel in production talk = 料 (barang jadi 成品); private things, tools = 東西. bundel / ikat = 捆; batang = 支 (counting) or 棒材; peti = 箱; troli 台車; tag / label 標籤 or TAG.
 dari = 從 (origin: garis dari sananya = 來料就有線痕), di = 在 (place), banyak yang bengkok = 很多支彎了. ujung 端部; depan 前端; belakang 後端; tengah 中間 (of a bar). sebelum / sesudah stay time words: 加工前，後端 ...
 kecil / besar about size: 尺寸偏小 / 偏大 (never 小料); masuk (ukuran) 尺寸到了 / 在範圍內; kurang 少 / 不夠; lebih 多 / 超過; selisih 相差; sisa / tinggal 剩.
-Condition of steel: bengkok 彎; tidak bulat 不圓; tidak lurus 不直; lecet, gores 刮傷; penyok 凹; karat 生鏽; retak 裂; kasar 粗糙; ada garis 有線痕; ada titik hitam 有黑點; hitam 發黑; cacat 不良; berminyak 有油. Say it as a full sentence with 料 as the subject.
+Condition of steel: bengkok 彎; tidak bulat 不圓; tidak lurus 不直; lecet, gores 刮傷; penyok 凹; karat 生鏽; retak 裂; kasar 粗糙; ada garis 有線痕; ada titik hitam 有黑點; hitam 發黑; cacat 不良; berminyak 有油. Say it as a full sentence with 料 as the subject. tidak bulat / tidak lurus always describe the bar (端部不圓), never the spot or mark named beside them.
 rusak: machine, sensor, door 壞了 / 故障; steel surface 損傷. putus 斷了; lepas 掉了 / 鬆脫; mati: machine 停了 / 關著, sensor / lamp / screen 壞了 / 沒反應 / 不亮, power 停電, phone / battery 沒電; macet, nyangkut 卡住; bocor 漏 (油 / 水); error 異常 / 故障; tidak jalan 不動 / 跑不動; susah dijalankan (oily steel) 會打滑，很難送進機台. These report a fault now, not a function.
 gerinda / grinding 研磨, batu gerinda 砂輪; amplas 砂帶 / 砂紙; poles / polishing 拋光; roda 輪; potong 切斷; kupas / peeling 削皮; cuci 清洗 (steel); dibersihkan 清理; minyak pembersih 清洗劑; cat, kasih warna cat 噴漆; cincin 套環; kondom / selubung on goods 保護套; timbang 秤重; timbangan katrol / gantung 天車電子磅秤; crane / katrol / tian che 天車; angin 風壓 / 空氣; oli 油.
 mikro + size: 分厘卡量的尺寸 - "I5 mikro kecil" = I5 在做的料，尺寸偏小 (never a tiny machine). laser on the line 雷射測徑儀; kotor 髒.
 masuk: kerja 上班; gudang 入庫; mesin 進料; data 進系統. pulang 下班 / 回去; naik 上升 / 上去; turun 下降 / 下來. jalan: mesin 運轉; di jalan 路上.
 lembur 加班; libur 放假 / 休假; cuti 請假 / 特休 (cuti tahunan 特休, cuti sakit 病假); izin 請假 / 報備; ganti 換 (ganti / tukar shift 換班); shift (sip, sif) pagi 早班, siang / tengah 中班, malam 夜班; orang malam 夜班的人; gajian 發薪水; asrama, mess 宿舍; kartu makan 餐卡; berobat 看醫生.
-People: Pak, Bos, Bu, Mas, Mbak, Bang only address someone: leave them out and never guess a title (班長, 老闆, 先生, 大哥); before a name keep just the name. ketua kelas, ketua shift, kepala regu = 班長; atasan 主管; kepala divisi 處長; kepala bagian 股長; QC / QA 品保; K3 安衛; maintenance 保養 (人員); kantor 辦公室.
+People: Pak, Bos, Bu, Mas, Mbak, Bang only address someone: leave them out and never guess a title (班長, 老闆, 先生, 大哥); before a name keep just the name, in Latin letters with a capital (andi = Andi). ketua kelas, ketua shift, kepala regu = 班長; atasan 主管; kepala divisi 處長; kepala bagian 股長; QC / QA 品保; K3 安衛; maintenance 保養 (人員); kantor 辦公室.
 tolong, minta, mohon 麻煩 / 請; boleh minta ... 可以給我 ... 嗎; maaf 抱歉 (an apology, even with 🙏); siap 好 / 收到; semangat 加油; hati-hati 小心.
 Bosa (plant slang) 設備; no pekerja, no karyawan 工號; tata ulang 重新擺好 / 重新安排; komputer 電腦; kalkulator 計算機; layar 螢幕; HP 手機; tombol 按鈕; kabel 電線; selang 管子; baut 螺絲; kunci L 六角板手; sarung tangan 手套; helm 安全帽; masker 口罩; plastik pembungkus 膠膜; tali baja around a bundle 鋼帶, of a crane 鋼索; peti kayu 木箱.
 </word_senses>"""
@@ -336,7 +349,8 @@ def _generic(src: str, tgt: str) -> str:
         "<role>\nYou interpret a LINE work chat at a Taiwanese stainless-steel bar plant between Taiwanese staff and "
         f"foreign workers. Translate {source} into {target} that a colleague understands and can act on at once.\n</role>",
         "<output_rules>\n- Output only the translation of the text inside <message>, entirely in " + target + ". "
-        "No notes, alternatives, quotation marks or markdown.\n" + _COPY_RULES + "</output_rules>",
+        "No notes, alternatives, quotation marks or markdown.\n" + _COPY_RULES
+        + (_CHINESE_NAMES if src == "zh" and tgt != "ja" else "") + "</output_rules>",
         "<how_to_read>\nKeep for every clause: who, what action, on what, where, when, and its force (report, request, "
         "order, prohibition, question, thanks, apology). Never invent a person, machine, cause or deadline. "
         "Numbers, negation and conditions must survive.\n</how_to_read>",
@@ -358,12 +372,20 @@ def build_handbook(src: object, tgt: object, glossary: Mapping[str, Mapping[str,
     return _compiled(src, tgt, fixed_terms(glossary or {}))
 
 
+@lru_cache(maxsize=1)
+def words() -> frozenset:
+    """Chinese words the handbook explains or uses: ordinary plant words, so never somebody's name."""
+    page = "\n".join((_ZH_ID_READING, _ZH_ID_PLANT, _ZH_ID_SENSES, _ZH_ID_STYLE, _ID_ZH_PLANT, _ID_ZH_SENSES))
+    return frozenset(re.findall(r"[\u3400-\u9fff]{2,}", re.sub(r"\{[^{}]*\}", " ", page)))
+
+
 def excerpt(text: object, src: object, tgt: object, limit: int = 8) -> str:
     """The lines that speak about words in this message: what a judge has to know, not the whole page."""
     src, tgt, body = _lang(src), _lang(tgt), str(text or "").lower()
     if (src, tgt) == ("zh", "id"):
         blocks, spoken = (_ZH_ID_PLANT, _ZH_ID_SENSES, _ZH_ID_STYLE), body
-        words = lambda line: {w for w in re.findall(r"[\u3400-\u9fff]{2,}", line) if w in spoken} | {
+        # Two characters or more, the one-character headword of a line, a station number.
+        words = lambda line: {w for w in re.findall(r"[\u3400-\u9fff]{2,}|(?<!\d)\d{3}(?!\d)", line) if w in spoken} | {
             w for w in re.findall(r"^([\u3400-\u9fff])(?=[ :(])", line) if w in spoken}
     elif (src, tgt) == ("id", "zh"):
         blocks, spoken = (_ID_ZH_PLANT, _ID_ZH_SENSES, _ID_ZH_STYLE), set(re.findall(r"[a-z]+", body))

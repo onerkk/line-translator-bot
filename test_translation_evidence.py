@@ -118,7 +118,7 @@ def test_live_comparison_gives_translation_and_judge_the_same_isolated_prior(mon
     def ask(_app, _model, prompt, _max):
         if "previous_original" in prompt:
             seen.append(("judge", "Tolong release data." in prompt))
-            return '{"correct":true,"error":""}'
+            return '{"verdicts":[{"n":1,"correct":true,"error":""}]}'
         return json.dumps({"previous": "Tolong release data.", "message": "Belum selesai."})
     def translate(source, src, tgt):
         snap = context.current_for(source)

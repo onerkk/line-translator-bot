@@ -2996,6 +2996,8 @@ def chat_complete(model, messages, max_tokens=None, max_completion_tokens=None,
             logging.getLogger("app").warning("[AIProvider] no second answer: %s", type(exc).__name__)
     if budget is not None:
         budget["generations"] += 1
+    if follow_up is not None and _response_text(response):
+        response.choices[0].message.content = follow_up.clean(response.choices[0].message.content)
     response = _restore_provider_privacy(response, envelope, structured=bool(kwargs.get("structured_schema")))
     response = _strip_leaked_wrappers(response, messages, structured=bool(kwargs.get("structured_schema")))
     issues = []

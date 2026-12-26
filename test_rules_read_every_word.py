@@ -214,7 +214,7 @@ def test_owner_rules_and_handbook_agree():
     assert "不要自行補 crane" in "".join(reviews["hoist-back-for-rewash"]["rule"]["context"])
     assert "angkat dengan crane" not in zh_id and "name the crane only if the Chinese says 天車" in zh_id
     # 異型那邊: the line that still turns out steel (2026-11-09).
-    assert "batang profil khusus, not a packing station" in zh_id
+    assert "(還會出, 先做, 缺料) = bagian peeling / batang bulat / batang profil khusus" in zh_id
     # mati: a dead sensor is broken, not out of power (2026-11-18).
     assert "不動了" not in "".join(reviews["sensor-putus-broken"]["rule"]["context"])
     assert "停了 / 沒電" not in id_zh and "sensor / lamp / screen 壞了" in id_zh
@@ -224,6 +224,47 @@ def test_owner_rules_and_handbook_agree():
     card = next(e for e in json.loads((ROOT / "factory_knowledge.json").read_text(encoding="utf-8"))["entries"]
                 if e["id"] == "month_end_staffing_target_without_invented_unit")
     assert "寫 ton" in card["context"][0] and not any(p.endswith("ton") for p in card["forbidden_target_phrases"])
+
+
+# A correction without a trigger is only an example of one sentence. What it teaches has to
+# stand in the handbook, which goes out with every message; None = it fits that sentence only.
+LESSONS_IN_THE_HANDBOOK = {
+    "r1007-safety_notice": "混料 material tercampur",
+    "r1007-peeling_release": "削皮 (also 剝皮)",
+    "r1007-window_observation": "stays in its Chinese characters",
+    "r1007-issued_record": "發料 (= ubah status data menjadi OL)",
+    "r1007-supervisor_warning": "scolding stays scolding",
+    "r1007-apology": "an apology, even with 🙏",
+    "r1007-phone_incident": "被抓到 ketahuan",
+    "r1007-supervisor_visit": "處長 = kepala divisi",
+    "r1007-cleared_packing_assistance": "異常澄清後放行 = disetujui",
+    "r1007-walk_to_packing_station": "Where a person goes, is, packs",
+    "r1007-kyt_photo": "Copy exactly, never translate or drop",
+    "r1010-qa_hold_inspection": "HOLD.",
+    "r1010-profile_bar_daily_packing": "hasil produksi mesin",
+    "middle-shift-name": "中班 shift tengah",
+    "storage-transport-dept-term": "儲運 bagian pergudangan dan transportasi",
+    "supervisor-also-may-come": "也 juga",
+    "report-less-serious-moment": None,
+    "crane-delay-slip": "滑落 = bergeser lalu jatuh",
+    "bare-station-code-material": "A three-digit number with 站, 的料",
+    "department-as-subject": "拋光也先做 = Bagian polishing juga",
+    "ppe-photo-who-wears": "要 X 後面再 X = kalau mau X",
+    "customer-return-subject": "退貨 (回來) = pelanggan ... mengembalikan barang",
+}
+
+
+def test_every_confirmed_lesson_without_a_trigger_is_in_the_handbook():
+    """「小趙走去削皮」 was corrected once; 「往削皮那站去了」 was wrong again two months later (2026-12-26)."""
+    pages = "".join(app.plant_handbook.build_handbook(*way, app.GLOSSARY_LOOKUP) for way in (("zh", "id"), ("id", "zh")))
+    untriggered = {item["id"] for path in (ROOT / "translation_reviews").glob("*.json")
+                   for item in json.loads(path.read_text(encoding="utf-8"))["items"] if not item.get("rule")}
+    assert untriggered == set(LESSONS_IN_THE_HANDBOOK), "write the lesson into plant_handbook.py and list it here"
+    for name, phrase in LESSONS_IN_THE_HANDBOOK.items():
+        assert phrase is None or phrase in pages, name
+    # Rules with a narrow trigger, also stated for every message.
+    assert "is tons: always write ton" in pages and "tanggal 5 dan 6" in pages
+    assert "(inspeksi)" not in pages                                   # An explanation nobody wrote.
 
 
 def test_exam_references_follow_the_owner_rules():

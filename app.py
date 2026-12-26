@@ -250,7 +250,7 @@ _ZIP_UPDATE_LOCK = threading.Lock()
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-VERSION = "v3.61.0-terra-for-every-message-2026-12-26"
+VERSION = "v3.61.1-lessons-become-rules-2026-12-26"
 
 # v3.9.57: 啟動時偵測 gunicorn worker 數量,非 1 就警告
 # multi-worker 是群組漏顯示/設定不同步/費用偏低的根因
@@ -10925,7 +10925,7 @@ def translate_openai(text, src, tgt):
         _untranslatable = [*_visible_protected_names,
                            *(getattr(_tl, "protected_name_map", None) or {}).values()]
         _follow_up = translation_follow_up.FollowUp(
-            _provider_source_text, src, tgt, _untranslatable, GLOSSARY_LOOKUP,
+            _provider_source_text, src, tgt, _untranslatable, {*GLOSSARY_LOOKUP, *plant_handbook.words()},
             rejected=lambda answer: _owner_rejected_wording(_prompt_contract, text, answer),
             read=lambda answer: _with_local_term_correction(
                 text, translation_alignment_module.decode_response(answer, _alignment_contract).text
@@ -11272,15 +11272,14 @@ def translate_openai(text, src, tgt):
                 result = _raw
         else:
             result = _raw
-        _left = translation_follow_up.untranslated_words(
+        _left = [word for word in translation_follow_up.untranslated_words(
             _provider_source_text, _with_local_term_correction(text, result, src, tgt), src, tgt, _untranslatable)
+            if not translation_follow_up.kept_as_name(word)]
         if _left:
-            # Sending it is better than nothing, but it is never remembered: a new
-            # name is fine to read, an untranslated word is not, and here they look alike.
+            # Sending it is better than nothing, but it is never remembered.
+            logger.warning("[FollowUp] words left untranslated: %s", _left[:6])
+            _tl.delivery_degraded = True
             _tl.cacheable = False
-            if not all(translation_follow_up.kept_as_name(word) for word in _left):
-                logger.warning("[FollowUp] words left untranslated: %s", _left[:6])
-                _tl.delivery_degraded = True
         if _privacy_envelope.mapping:
             _privacy_missing = [
                 token for token in translation_privacy_module.placeholders_preserved(result, _privacy_envelope)[1]
@@ -16214,7 +16213,6 @@ def _run_model_compare_and_push(group_id, limit=40):
         try:
             _event_log_write("model_compare", {"version": report.get("version"), "cases": report.get("cases"),
                                                "mistakes": report.get("mistakes"), "monthly": report.get("monthly"),
-                                               "overturned": report.get("overturned"),
                                                "usage": report.get("usage"),
                                                "summary": [{k: s.get(k) for k in ("key", "n", "wrong", "avg_seconds",
                                                             "p90_seconds", "p50_seconds", "p95_seconds", "calls",
