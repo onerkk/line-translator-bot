@@ -10,10 +10,13 @@ translates the same sentences through the real pipeline, with all learned
 knowledge available (like live traffic) but no cache or memory lookups.
 
 Each call in a translation is pinned to the model under test and recorded, so
-cost and seconds are what that model actually spent.  One fixed judge, blind
-to which model wrote the output, decides whether the translation would mislead
-a worker.  Nothing is written to any learning or memory store and no LINE
-message is sent from here.
+cost and seconds are what that model actually spent.  The live setup sends each
+sentence to one of those models, so it reuses that model's answer: asking the
+same model twice only adds chance.  One fixed judge, blind to which model wrote
+the output, decides whether the translation would mislead a worker.  A sentence
+the live setup gets wrong is also given to the most expensive model; if that one
+fails too, the fault is in our program or handbook, not in the model.  Nothing is
+written to any learning or memory store and no LINE message is sent from here.
 """
 from __future__ import annotations
 
@@ -29,7 +32,7 @@ import ai_provider
 import conversation_context
 import learning_eval_live
 
-COMPARE_VERSION = "2026-12-26.1-unseen-messages"
+COMPARE_VERSION = "2026-12-26.2-shared-answers-and-real-usage"
 USD_TO_TWD = 32.0
 
 # (key, label, provider, model).  provider None = the live routing as configured:
@@ -38,15 +41,25 @@ CONFIGS = (
     ("current", "現行設定（逐句分級）", None, None),
     ("gpt-6-luna", "全部用 GPT-6 Luna", "openai", "gpt-6-luna"),
     ("gpt-6.1-terra", "全部用 GPT-6.1 Terra", "openai", "gpt-6.1-terra"),
-    ("gpt-6.2-sol", "全部用 GPT-6.2 Sol", "openai", "gpt-6.2-sol"),
     ("claude-haiku-5-5", "Claude Haiku 5.5", "anthropic", "claude-haiku-5-5"),
     ("claude-sonnet-5-6", "Claude Sonnet 5.6", "anthropic", "claude-sonnet-5-6"),
     ("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite", "gemini", "gemini-3.5-flash-lite"),
 )
+# Only asked about sentences the live setup got wrong (ten times the price of Terra).
+STRONGEST = ("openai", "gpt-6.2-sol", "GPT-6.2 Sol")
 _EXAM_FILE = Path(__file__).resolve().parent / "translation_exam.json"
+
+# What the owner confirmed; a judge that does not know it marks good work wrong.
+PLANT_CONVENTIONS = """These are normal at this plant and are NOT mistakes:
+- pak / bos / mas / bu may be left out; adding a guessed title (班長, 老闆) is a small flaw, not a wrong translation.
+- 吊 may be translated without naming a crane when the Chinese does not name one.
+- Intake (入, 入庫) and target numbers are tons even if the Chinese leaves the unit out.
+- 放 with a bundle, work order or ID and no place means releasing its data; 480, 490, 422, 452, 453 are stations."""
 
 REFERENCE_PROMPT = """You check machine translations for a Taiwan stainless-steel factory LINE group
 (Traditional Chinese <-> Indonesian). Workers act on these translations.
+
+%s
 
 Message: %s
 A correct translation: %s
@@ -72,6 +85,8 @@ def everyday_cases(limit: int, seed: Optional[int] = None) -> List[Dict[str, Any
 
 JUDGE_PROMPT = """You check machine translations for a Taiwan stainless-steel factory LINE group
 (Traditional Chinese <-> Indonesian). Workers act on these translations.
+
+%s
 
 Background - a reviewer once found this kind of mistake in a similar message:
 Earlier message: %s
@@ -124,15 +139,22 @@ def translate_with(app, text: str, src: str, tgt: str, provider: Optional[str], 
     finally:
         ai_provider._FORCED_ROUTE.reset(route_token)
         ai_provider._CALL_RECORDER.reset(rec_token)
+    # A refused second try costs nothing; it matters only when nothing was sent.
+    calls = [c for c in calls if c.get("error") != "not sent"] or calls
     errors = [c["error"] for c in calls if c.get("error")]
-    if provider and not any(not c.get("error") for c in calls):
+    if provider and calls and len(errors) == len(calls):
         # The model under test never answered; whatever came back is a
         # fallback (e.g. public NMT) and must not be scored as its work.
-        output = "[error: " + (errors[0] if errors else "no call to the model") + "]"
+        # Without any call a rule answered, the same for every model.
+        output = "[error: " + errors[0] + "]"
     return {"output": output, "seconds": time.monotonic() - started,
             "priced": all(c.get("priced") for c in calls),
-            "cost_usd": sum(c.get("cost_usd", 0.0) for c in calls),
+            # Storing the handbook is paid once per 12 hours, not per sentence.
+            "cost_usd": sum(c.get("cost_usd", 0.0) - c.get("cache_write_usd", 0.0) for c in calls),
+            "storage_usd": {c["model"]: c.get("prefix_write_usd", 0.0) for c in calls
+                            if c.get("model") and not c.get("error")},
             "models": sorted({c["model"] for c in calls if c.get("model") and not c.get("error")}),
+            "live_model": next((c["live_model"] for c in calls if c.get("live_model")), ""),
             "calls": len(calls), "errors": errors}
 
 
@@ -167,9 +189,9 @@ def _judge_once(app, model: str, prompt: str, provider: Optional[str] = None) ->
 def judge(app, case: Dict[str, Any], variant: str, output: str, model: str,
           provider: Optional[str] = None) -> Dict[str, Any]:
     if case.get("everyday"):
-        prompt = REFERENCE_PROMPT % (variant, case["corrected"], output)
+        prompt = REFERENCE_PROMPT % (PLANT_CONVENTIONS, variant, case["corrected"], output)
     else:
-        prompt = JUDGE_PROMPT % (case["source"], case["original"] or "(not recorded)", case["corrected"],
+        prompt = JUDGE_PROMPT % (PLANT_CONVENTIONS, case["source"], case["original"] or "(not recorded)", case["corrected"],
                                  case["reason"] or "(none)", learning_eval_live.judge_input(case, variant), output)
     failures = []
     for cand_provider, candidate in ((provider, model), (None, app.pick_model("評分"))):
@@ -180,7 +202,53 @@ def judge(app, case: Dict[str, Any], variant: str, output: str, model: str,
     return {"correct": None, "error": "judge error: " + ", ".join(failures)}
 
 
-def run(app, limit: int = 20, seed: Optional[int] = None, judge_model: Optional[str] = None,
+def _grade(app, case, variant, res, judge_fn, judge_model, judge_provider, known):
+    """One verdict per distinct translation of a sentence."""
+    out = res.get("output") or ""
+    if not out or out.startswith("[error"):
+        reason = (res.get("errors") or [""])[0]
+        return {"correct": False, "error": ("模型沒有回應" + (f"（{reason}）" if reason else ""))
+                if out.startswith("[error") else "沒有譯文"}
+    if out not in known:
+        verdict = (judge_fn(app, case, variant, out, judge_model, judge_provider)
+                   if judge_fn is judge else judge_fn(app, case, variant, out, judge_model))
+        if verdict.get("correct") is None:
+            return verdict
+        known[out] = verdict
+    return known[out]
+
+
+def _chance(fixes: int, breaks: int) -> float:
+    """Two-sided sign test: how often luck alone gives a difference this large."""
+    n, low = fixes + breaks, min(fixes, breaks)
+    return min(1.0, 2 * sum(math.comb(n, k) for k in range(low + 1)) / 2 ** n) if n else 1.0
+
+
+def _has_price(entry: Dict[str, Any]) -> bool:
+    """Nearly every sentence has a price, so the average means something."""
+    return bool(entry["n"]) and entry.get("priced", entry["n"]) >= 0.9 * entry["n"]
+
+
+def _monthly(by_key: Dict[str, Any], usage: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Cost of a month of real traffic, for the live setup and for each single model."""
+    luna, terra = by_key.get("gpt-6-luna"), by_key.get("gpt-6.1-terra")
+    if not (usage and usage.get("per_day") and luna and terra and _has_price(luna) and _has_price(terra)):
+        return []
+    share = usage["hard_share"] if usage.get("hard_upgraded", True) else 0.0
+    messages = usage["per_day"] * 30
+    # A stored handbook lasts 12 hours: at most two writes a day per model and direction.
+    keep = lambda *entries: 60 * sum(e["storage_usd"] for e in entries) * USD_TO_TWD
+    per_message = lambda e: e["twd_per_1000"] / 1000
+    routed = [e for e, used in ((luna, share < 1), (terra, share > 0)) if used]
+    rows = [{"key": "gpt-6-luna", "label": "全用 Luna", "twd": messages * per_message(luna) + keep(luna)},
+            {"key": "gpt-6.1-terra", "label": "全用 Terra", "twd": messages * per_message(terra) + keep(terra)}]
+    if "current" in by_key:
+        rows.insert(0, {"key": "current", "label": "現行", "twd": keep(*routed) + messages * (
+            (1 - share) * per_message(luna) + share * per_message(terra))})
+    return [dict(row, twd=round(row["twd"])) for row in rows]
+
+
+def run(app, limit: int = 40, seed: Optional[int] = None, judge_model: Optional[str] = None,
         variant_model: Optional[str] = None, configs: Optional[List[tuple]] = None,
         variant_fn=None, translate_fn=None, judge_fn=None) -> Dict[str, Any]:
     variant_fn = variant_fn or learning_eval_live.make_variant
@@ -201,32 +269,51 @@ def run(app, limit: int = 20, seed: Optional[int] = None, judge_model: Optional[
         else:
             skipped += 1
     per: Dict[str, Dict[str, Any]] = {key: {"label": label, "rows": []} for key, label, _p, _m in configs}
+    mistakes: List[Dict[str, Any]] = []
     for case, variant in cases:
-        verdicts = {}
-        for key, _label, provider, model in configs:
-            with conversation_context.scope(learning_eval_live.exam_snapshot(case, variant)):
-                res = translate_fn(app, variant, case["src_lang"], case["tgt_lang"], provider, model)
-            out = res.get("output") or ""
-            if not out or out.startswith("[error"):
-                reason = (res.get("errors") or [""])[0]
-                verdict = {"correct": False, "error": ("模型沒有回應" + (f"（{reason}）" if reason else ""))
-                           if out.startswith("[error") else "沒有譯文"}
-            elif out in verdicts:
-                verdict = verdicts[out]
-            else:
-                verdict = (judge_fn(app, case, variant, out, judge_model, judge_provider)
-                           if judge_fn is judge else judge_fn(app, case, variant, out, judge_model))
-                if verdict.get("correct") is not None:
-                    verdicts[out] = verdict
+        verdicts: Dict[str, Any] = {}
+        results: Dict[str, Dict[str, Any]] = {}
+        with conversation_context.scope(learning_eval_live.exam_snapshot(case, variant)):
+            for key, _label, provider, model in sorted(configs, key=lambda c: c[2] is None):
+                shared = None
+                if provider is None:
+                    # The live setup answers with one of the pinned models: reuse that answer.
+                    asked = next((r["live_model"] for r in results.values() if r.get("live_model")), "")
+                    shared = next((results[k] for k, _l, p, m in configs if p and m == asked and k in results), None)
+                results[key] = shared or translate_fn(app, variant, case["src_lang"], case["tgt_lang"], provider, model)
+        for key, _label, _provider, _model in configs:
+            verdict = _grade(app, case, variant, results[key], judge_fn, judge_model, judge_provider, verdicts)
             per[key]["rows"].append({"id": case["item_id"], "variant": variant, "src": case["src_lang"],
                                      "everyday": bool(case.get("everyday")),
-                                     "previous": case.get("exam_previous", ""), **res, **verdict})
+                                     "previous": case.get("exam_previous", ""), **results[key], **verdict})
+        rows = {key: per[key]["rows"][-1] for key, *_ in configs}
+        if any(row.get("correct") is False for row in rows.values()):
+            mistake = {"id": case["item_id"], "source": variant, "strongest": None, "answers": []}
+            for key, _label, _provider, _model in configs:
+                row = rows[key]
+                known = next((a for a in mistake["answers"] if a["output"] == row["output"]), None)
+                if known:
+                    known["keys"].append(key)
+                else:
+                    mistake["answers"].append({"keys": [key], "output": row["output"],
+                                               "correct": row.get("correct"), "error": row.get("error", "")})
+            if translate_fn is translate_with and rows.get("current", {}).get("correct") is False:
+                with conversation_context.scope(learning_eval_live.exam_snapshot(case, variant)):
+                    strongest = translate_fn(app, variant, case["src_lang"], case["tgt_lang"], *STRONGEST[:2])
+                mistake["strongest"] = _grade(app, case, variant, strongest, judge_fn, judge_model,
+                                              judge_provider, verdicts).get("correct")
+            mistakes.append(mistake)
     summary = []
     for key, label, provider, model in configs:
         rows = per[key]["rows"]
         scored = [r for r in rows if r.get("correct") is not None]
         secs = [r["seconds"] for r in rows]
-        cost = sum(r.get("cost_usd", 0.0) for r in rows)
+        priced = [r for r in rows if r.get("priced", "cost_usd" in r)]
+        cost = sum(r.get("cost_usd", 0.0) for r in priced)
+        storage: Dict[tuple, float] = {}
+        for r in rows:
+            for m, usd in (r.get("storage_usd") or {}).items():
+                storage[(m, r["src"])] = max(usd, storage.get((m, r["src"]), 0.0))
         models: Dict[str, int] = {}
         for r in rows:
             for m in r.get("models", []):
@@ -239,7 +326,7 @@ def run(app, limit: int = 20, seed: Optional[int] = None, judge_model: Optional[
             "p50_seconds": round(statistics.median(secs), 2) if secs else 0.0,
             "p95_seconds": round(sorted(secs)[math.ceil(len(secs) * .95) - 1], 2) if secs else 0.0,
             "calls": sum(r.get("calls", 0) for r in rows),
-            "priced": sum(r.get("priced", "cost_usd" in r) for r in rows),
+            "priced": len(priced),
             "directions": {lang: {"scored": sum(r["src"] == lang for r in scored),
                                   "wrong": sum(r["src"] == lang and not r["correct"] for r in scored)}
                            for lang in ("zh", "id")},
@@ -247,7 +334,8 @@ def run(app, limit: int = 20, seed: Optional[int] = None, judge_model: Optional[
                              "wrong": sum(r.get("everyday", False) is flag and not r["correct"] for r in scored)}
                       for name, flag in (("everyday", True), ("reviewed", False))},
             "cost_usd": cost,
-            "twd_per_1000": round(cost / len(rows) * 1000 * USD_TO_TWD, 1) if rows else 0.0,
+            "storage_usd": sum(storage.values()),
+            "twd_per_1000": round(cost / len(priced) * 1000 * USD_TO_TWD, 1) if priced else 0.0,
             "models": models,
             "wrong_items": [(r["id"], r.get("error", "")) for r in scored if not r["correct"]],
             "judge_failed": [r.get("error", "") for r in rows if r.get("correct") is None],
@@ -261,22 +349,46 @@ def run(app, limit: int = 20, seed: Optional[int] = None, judge_model: Optional[
         rows = {r["id"]: r.get("correct") for r in per[entry["key"]]["rows"]}
         entry["fixes"] = [i for i, ok in rows.items() if ok is True and base.get(i) is False]
         entry["breaks"] = [i for i, ok in rows.items() if ok is False and base.get(i) is True]
-    share, sample = (None, 0)
-    if hasattr(app, "risk_route_share"):
-        try:
-            share, sample = app.risk_route_share()
-        except Exception:
-            share, sample = None, 0
-    by_key = {e["key"]: e for e in summary}
-    estimate = None
-    if share is not None and all(k in by_key and by_key[k]["n"] and by_key[k]["priced"] == by_key[k]["n"]
-                                 for k in ("gpt-6-luna", "gpt-6.1-terra")):
-        estimate = round(by_key["gpt-6-luna"]["twd_per_1000"] * (1 - share)
-                         + by_key["gpt-6.1-terra"]["twd_per_1000"] * share, 1)
+        entry["chance"] = _chance(len(entry["fixes"]), len(entry["breaks"]))
+    try:
+        usage = app.live_translation_usage()
+    except Exception:
+        usage = None
     return {"version": COMPARE_VERSION, "ts": int(time.time()), "cases": len(cases), "skipped": skipped,
             "judge_model": judge_model, "judge_provider": judge_provider, "summary": summary, "rows": per,
-            "skipped_models": skipped_models, "live_hard_share": share, "live_sample": sample,
-            "live_twd_per_1000": estimate}
+            "mistakes": mistakes, "skipped_models": skipped_models, "usage": usage,
+            "monthly": _monthly({e["key"]: e for e in summary}, usage)}
+
+
+_MARKS = "①②③④⑤⑥⑦⑧"
+
+
+def _short(text: Any, limit: int) -> str:
+    value = " ".join(str(text or "").split())
+    return value if len(value) <= limit else value[:limit - 1].rstrip() + "…"
+
+
+def _mistake_lines(report: Dict[str, Any], limit: int = 6) -> List[str]:
+    """The sentence, what each model wrote, and whether money would have helped."""
+    marks = {s["key"]: _MARKS[i] if i < len(_MARKS) else "•" for i, s in enumerate(report["summary"])}
+    rows = sorted(report.get("mistakes") or [],
+                  key=lambda m: -sum(len(a["keys"]) for a in m["answers"] if a["correct"] is False))
+    lines: List[str] = []
+    for mistake in rows[:limit]:
+        lines += ["", "✗ " + _short(mistake["source"], 90)]
+        for answer in mistake["answers"]:
+            if answer["correct"] is False:
+                lines.append(f"　{''.join(marks[k] for k in answer['keys'])} {_short(answer['output'], 130)}"
+                             + (f"\n　→ {answer['error']}" if answer["error"] else ""))
+        everyone = all(a["correct"] is False for a in mistake["answers"])
+        if everyone and mistake["strongest"] is not True:
+            lines.append("　每個模型都錯" + ("，最貴的 Sol 也錯" if mistake["strongest"] is False else "")
+                         + "：問題在程式或手冊，換模型沒有用。")
+        elif mistake["strongest"] is not None:
+            lines.append("　換最貴的 Sol：" + ("這題會對。" if mistake["strongest"] else "也錯。"))
+    if len(rows) > limit:
+        lines += ["", f"另有 {len(rows) - limit} 題沒列出。"]
+    return ["", "錯的題目："] + lines[1:] if lines else []
 
 
 def summary_text(report: Dict[str, Any], version: str = "") -> str:
@@ -284,18 +396,17 @@ def summary_text(report: Dict[str, Any], version: str = "") -> str:
     if not n or not report.get("summary"):
         return "🧪 模型比較：沒有可用的題目（AI 呼叫失敗或沒有審核資料）。"
     lines = [f"🧪 模型比較（{n} 題，版本 {version or '?'}）",
-             "考法：一半是沒看過的平常訊息，一半是把以前翻錯的句子改寫成同類新句子。每個模型翻同一批，由同一個評審判斷會不會讓人誤會。",
+             "一半是沒看過的平常訊息，一半是把以前翻錯的句子改寫成同類新句子。每個模型翻同一批，由同一個評審判斷會不會讓人誤會。",
              ""]
-    marks = "①②③④⑤⑥⑦⑧"
     for i, s in enumerate(report["summary"]):
         rate = f"{s['wrong']}/{s['scored']}" if s["scored"] else "—（沒有評到分）"
-        price = (f"每千句約 NT${s['twd_per_1000']}" if s.get("priced", s["n"]) == s["n"]
+        price = (f"每千句約 NT${s['twd_per_1000']}" if _has_price(s)
                  else f"計價資料 {s['priced']}/{s['n']} 題")
-        lines.append(f"{marks[i] if i < len(marks) else '•'} {s['label']}：錯 {rate}｜{price}")
+        lines.append(f"{_MARKS[i] if i < len(_MARKS) else '•'} {s['label']}：錯 {rate}｜{price}")
         if "directions" in s:
             zh, idn = s["directions"]["zh"], s["directions"]["id"]
             lines.append(f"　中翻印錯 {zh['wrong']}/{zh['scored']}，印翻中錯 {idn['wrong']}/{idn['scored']}。"
-                         f"翻譯中位 {s['p50_seconds']} 秒、P95 {s['p95_seconds']} 秒，共 {s['calls']} 次 API。")
+                         f"翻譯中位 {s['p50_seconds']} 秒、P95 {s['p95_seconds']} 秒。")
         if "kinds" in s and s["kinds"]["everyday"]["scored"]:
             day, old = s["kinds"]["everyday"], s["kinds"]["reviewed"]
             lines.append(f"　平常訊息錯 {day['wrong']}/{day['scored']}，曾翻錯的同類句錯 {old['wrong']}/{old['scored']}。")
@@ -306,32 +417,27 @@ def summary_text(report: Dict[str, Any], version: str = "") -> str:
             lines.append(f"　⚠ 評審失敗 {len(s['judge_failed'])} 題：{s['judge_failed'][0][:60]}")
         if s.get("no_response"):
             lines.append(f"　⚠ 模型沒回應 {s['no_response']} 題（算錯）")
-        for item_id, err in [w for w in s["wrong_items"] if not str(w[1]).startswith("模型沒有回應")][:3]:
-            lines.append(f"　✗ {item_id}：{err}")
-        if s.get("fixes") or s.get("breaks"):
-            lines.append(f"　比現行：救回 {len(s.get('fixes', []))} 題、反而錯 {len(s.get('breaks', []))} 題")
-            if s.get("fixes"):
-                lines.append("　救回：" + "、".join(s["fixes"][:5]))
-            if s.get("breaks"):
-                lines.append("　反而錯：" + "、".join(s["breaks"][:5]))
-    complete = all(s["n"] and s["scored"] == s["n"] for s in report["summary"])
-    best = min(s["wrong"] for s in report["summary"] if s["scored"]) if any(s["scored"] for s in report["summary"]) else None
-    if not complete:
-        lines += ["", "有題目缺少評分，各模型錯題數不能拿來比較。"]
-    elif best is not None:
-        close = [s for s in report["summary"] if s["wrong"] == best and s.get("priced", s["n"]) == s["n"]]
-        live_cost = lambda s: (report["live_twd_per_1000"]
-                               if s["key"] == "current" and report.get("live_twd_per_1000") is not None
-                               else s["twd_per_1000"])
-        if close:
-            cheapest = min(close, key=lambda entry: (live_cost(entry), entry.get("p95_seconds", float("inf"))))
-            lines += ["", f"這批題目最低錯 {best} 題。同分且計價完整的方案中，{cheapest['label']} 的估計費用最低。"]
-    if report.get("live_hard_share") is not None:
-        line = (f"平常訊息裡約 {round(report['live_hard_share'] * 100)}% 屬於困難句"
-                f"（最近 {report['live_sample']} 句）")
-        if report.get("live_twd_per_1000") is not None:
-            line += f"；照這個比例，現行設定每千句約 NT${report['live_twd_per_1000']}"
-        lines.append(line)
+    lines += _mistake_lines(report)
+    lines.append("")
+    others = [s for s in report["summary"] if "chance" in s]
+    if not all(s["n"] and s["scored"] == s["n"] for s in report["summary"]):
+        lines.append("有題目缺少評分，各模型錯題數不能拿來比較。")
+    elif others:
+        sure = [s for s in others if s["chance"] < 0.05]
+        for s in sure:
+            better = len(s["fixes"]) > len(s["breaks"])
+            lines.append(f"{s['label']} 明顯比現行{'好' if better else '差'}"
+                         f"（救回 {len(s['fixes'])} 題、反而錯 {len(s['breaks'])} 題）。")
+        if not sure:
+            lines.append(f"{n} 題裡和現行的差距都在誤差範圍內，分不出哪個模型比較準。"
+                         + ("要更準請打 /比較 60。" if n < 60 else ""))
+    usage = report.get("usage")
+    if report.get("monthly"):
+        lines.append(f"照最近 {usage['days']:.0f} 天的真實用量（每天約 {usage['per_day']:.0f} 則，難句約 {round(usage['hard_share'] * 100)}%）"
+                     "估每月上限：" + "、".join(f"{row['label']} NT${row['twd']}" for row in report["monthly"])
+                     + "（含手冊快取，依公開牌價；長公告固定用 Sol，另計）。")
+    elif usage and not usage.get("per_day"):
+        lines.append(f"真實訊息裡約 {round(usage['hard_share'] * 100)}% 是難句（{usage['messages']} 則）；紀錄還不到一天，先不估每月費用。")
     if report.get("skipped_models"):
         lines.append("沒測：" + "、".join(f"{label}（{why}）" for label, why in report["skipped_models"]))
     judge_note = "（與受測模型同家，可能偏心）" if not report.get("judge_provider") else "（不同家，較公正）"

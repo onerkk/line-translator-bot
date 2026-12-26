@@ -153,10 +153,10 @@ def test_deployment_contract_requires_the_new_role_integrity_engine():
 
     assert (
         '_EXPECTED_FACTORY_MESSAGE_SEMANTICS_BUILD_ID = '
-        '"2026-10-07.1-release-domain-ownership"'
+        '"2026-12-26.1-every-word-explained"'
     ) in app_source
     health = semantics.health()
-    assert health["build_id"] == "2026-10-07.1-release-domain-ownership"
+    assert health["build_id"] == "2026-12-26.1-every-word-explained"
     assert health["self_test"]["ok"] is True
     assert health["self_test"]["checks"] >= 42
     assert glossary["點名"]["canonical_idn"] == "pengecekan kehadiran"

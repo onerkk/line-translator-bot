@@ -1,6 +1,6 @@
 {
- "version": "2026-12-26",
- "about": "Everyday messages written for testing. No sentence rule, glossary row or correction may be added from this file; it measures what the system does with messages it has never seen. Names are invented.",
+ "version": "2026-12-26.2",
+ "about": "Everyday messages written for testing. No sentence rule, glossary row or correction may be added from this file; it measures what the system does with messages it has never seen. Names are invented. References follow the owner's rules: no crane unless the Chinese names it, and address words (pak, bos, mas) are left out.",
  "items": [
   {
    "id": "x001",
@@ -98,14 +98,14 @@
    "src": "zh",
    "tgt": "id",
    "source": "你們兩個誰去幫忙吊一下422的料",
-   "reference": "Kalian berdua, siapa yang bisa membantu mengangkat material di 422 dengan crane?"
+   "reference": "Kalian berdua, siapa yang bisa bantu angkat material di 422?"
   },
   {
    "id": "x015",
    "src": "zh",
    "tgt": "id",
    "source": "吊料的時候人不要站在下面，講很多次了",
-   "reference": "Saat material diangkat crane, jangan berdiri di bawahnya. Sudah berkali-kali saya bilang."
+   "reference": "Saat material diangkat, jangan berdiri di bawahnya. Sudah berkali-kali saya bilang."
   },
   {
    "id": "x016",
@@ -301,7 +301,7 @@
    "src": "zh",
    "tgt": "id",
    "source": "尾牙在12/28晚上六點，要參加的打勾",
-   "reference": "Pesta akhir tahun 12/28 pukul 6 malam. Yang mau ikut, beri tanda centang."
+   "reference": "Pesta akhir tahun tanggal 28 Desember pukul 6 malam. Yang mau ikut, beri tanda centang."
   },
   {
    "id": "x044",
@@ -434,7 +434,7 @@
    "src": "zh",
    "tgt": "id",
    "source": "異型那邊缺料，先做圓棒",
-   "reference": "Bagian profil khusus kekurangan material, kerjakan batang bulat dulu."
+   "reference": "Bagian batang profil khusus kekurangan material, kerjakan batang bulat dulu."
   },
   {
    "id": "x063",
@@ -861,7 +861,7 @@
    "src": "id",
    "tgt": "zh",
    "source": "Pak, saya izin pulang duluan, badan saya kurang enak",
-   "reference": "班長，我想先請假回去，身體不太舒服。"
+   "reference": "我想先請假回去，身體不太舒服。"
   },
   {
    "id": "x124",
@@ -882,7 +882,7 @@
    "src": "id",
    "tgt": "zh",
    "source": "Bos, ini bahannya sudah habis, lanjut apa?",
-   "reference": "老闆，這批料做完了，接下來做什麼？"
+   "reference": "這批料用完了，接下來做什麼？"
   },
   {
    "id": "x127",
@@ -924,7 +924,7 @@
    "src": "id",
    "tgt": "zh",
    "source": "Pak tolong release yang 6 bundel ini ya, mau saya kemas",
-   "reference": "班長，麻煩把這 6 捆放行，我要包裝。"
+   "reference": "麻煩把這 6 捆放行，我要包裝。"
   },
   {
    "id": "x133",
@@ -938,7 +938,7 @@
    "src": "id",
    "tgt": "zh",
    "source": "Barangnya sudah saya taruh di EH33",
-   "reference": "東西我已經放在 EH33 了。"
+   "reference": "料我已經放在 EH33 了。"
   },
   {
    "id": "x135",
@@ -959,7 +959,7 @@
    "src": "id",
    "tgt": "zh",
    "source": "Pak, kartu makan saya hilang, minta yang baru di mana?",
-   "reference": "班長，我的餐卡不見了，要去哪裡補辦？"
+   "reference": "我的餐卡不見了，要去哪裡補辦？"
   },
   {
    "id": "x138",
@@ -994,7 +994,7 @@
    "src": "id",
    "tgt": "zh",
    "source": "Mas, tolong geser troli itu, saya mau lewat",
-   "reference": "大哥，麻煩把那台台車移開，我要過去。"
+   "reference": "麻煩把那台台車移開，我要過去。"
   },
   {
    "id": "x143",
@@ -1015,7 +1015,7 @@
    "src": "id",
    "tgt": "zh",
    "source": "Nanti jam 3 saya ke rumah sakit sebentar, sudah izin sama pak Chen",
-   "reference": "我等等三點要去一下醫院，已經跟林先生請過假了。"
+   "reference": "我等等三點要去一下醫院，已經跟 Chen 請過假了。"
   },
   {
    "id": "x146",
@@ -1064,7 +1064,7 @@
    "src": "id",
    "tgt": "zh",
    "source": "Pak ini mau dicat warna apa? Di work order tidak ada tulisannya",
-   "reference": "班長，這個要噴什麼顏色？工單上沒有寫。"
+   "reference": "這個要噴什麼顏色？工單上沒有寫。"
   },
   {
    "id": "x153",
@@ -1078,7 +1078,7 @@
    "src": "id",
    "tgt": "zh",
    "source": "Maaf pak saya terlambat, bannya bocor di jalan",
-   "reference": "抱歉班長我遲到了，路上輪胎破了。"
+   "reference": "抱歉我遲到了，路上輪胎破了。"
   },
   {
    "id": "x155",
@@ -1120,7 +1120,7 @@
    "src": "id",
    "tgt": "zh",
    "source": "Pak, tadi ada orang dari kantor foto-foto di area grinding",
-   "reference": "班長，剛剛有辦公室的人在研磨區拍照。"
+   "reference": "剛剛有辦公室的人在研磨區拍照。"
   },
   {
    "id": "x161",
@@ -1169,7 +1169,7 @@
    "src": "id",
    "tgt": "zh",
    "source": "Pak, helm saya pecah, minta ganti",
-   "reference": "班長，我的安全帽破了，要換一頂。"
+   "reference": "我的安全帽破了，要換一頂。"
   },
   {
    "id": "x168",
@@ -1204,7 +1204,7 @@
    "src": "id",
    "tgt": "zh",
    "source": "Selamat ulang tahun bos, sehat selalu 🎂",
-   "reference": "老闆生日快樂，永遠健康 🎂"
+   "reference": "生日快樂，永遠健康 🎂"
   },
   {
    "id": "x173",
@@ -1253,7 +1253,7 @@
    "src": "id",
    "tgt": "zh",
    "source": "Pak minta tolong dibelikan sarung tangan lagi, sudah bolong semua",
-   "reference": "班長，麻煩再買手套，全都破洞了。"
+   "reference": "麻煩再買手套，全都破洞了。"
   },
   {
    "id": "x180",
@@ -1267,7 +1267,7 @@
    "src": "id",
    "tgt": "zh",
    "source": "Ini bukan salah saya pak, dari stasiun sebelumnya sudah begini",
-   "reference": "班長，這不是我弄的，從前一站過來就這樣了。"
+   "reference": "這不是我弄的，從前一站過來就這樣了。"
   },
   {
    "id": "x182",

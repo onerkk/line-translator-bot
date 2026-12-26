@@ -97,7 +97,7 @@
     ],
     "title": "設備零件 + putus／rusak＝故障現況（斷了／壞了）",
     "context": [
-     "印尼同事回報「<機台> <零件> putus／rusak／patah／lepas／mati」是在報故障現況：斷了、壞了、掉了、不動了。不要譯成「會…」的功能描述。",
+     "印尼同事回報「<機台> <零件> putus／rusak／patah／lepas／mati」是在報故障現況：putus 斷了、rusak 壞了、patah 斷掉、lepas 鬆脫／掉了、mati 壞了／沒反應（機台 mati 是停了）。不要譯成「會…」的功能描述。",
      "sensor otomatis＝自動感測器（otomatis 修飾 sensor），不是「自動斷開」。"
     ],
     "forbidden": [

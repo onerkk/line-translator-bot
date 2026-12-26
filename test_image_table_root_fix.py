@@ -70,6 +70,11 @@ def _exec_factory_reason_semantic_subset():
         "_FACTORY_REASON_WRONG_ID_PATTERNS",
         "_FACTORY_REASON_ID_RE",
         "_FACTORY_REASON_OCR_FAIL_SENTINEL",
+        "_FACTORY_REASON_PLAIN_WORDS",
+        "_FACTORY_REASON_LABEL_RE",
+        "_FACTORY_REASON_HEADER_ID_RE",
+        "_FACTORY_REASON_HEADER_REASON_RE",
+        "_FACTORY_REASON_HEADER_REST_RE",
     }
     wanted_defs = {
         "_compact_factory_reason_text",
@@ -122,6 +127,7 @@ def _exec_factory_reason_semantic_subset():
         "re": __import__("re"),
         "logger": DummyLogger(),
         "_event_log_write": lambda *args, **kwargs: None,
+        "_tl": __import__("types").SimpleNamespace(from_image_ocr=True),
     }
     exec(compile(module, str(APP), "exec"), ns)
     return ns

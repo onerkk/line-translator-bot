@@ -371,8 +371,9 @@ class FactoryMeasurementSemanticsRootFixTests(unittest.TestCase):
     def test_action_variant_reuses_saved_semantics_after_media_context_expires(self):
         tl = types.SimpleNamespace(existing="keep")
 
-        def fake_variant(text, src, tgt):
+        def fake_variant(text, src, tgt, author_text=None):
             self.assertEqual((src, tgt), ("id", "zh"))
+            self.assertEqual(author_text, "Mesin I5 mikro kecil")
             self.assertIs(tl.measurement_work_order_context_override, True)
             return "I5 現在生產的這個訂單，來料尺寸偏小"
 
@@ -387,7 +388,6 @@ class FactoryMeasurementSemanticsRootFixTests(unittest.TestCase):
                 "dm_target_lang": {},
                 "get_group_tone": lambda group_id: ("factory", ""),
                 "id_preprocessing_enabled": False,
-                "resolve_factory_station_aliases": lambda text: (text, []),
                 "normalize_indonesian_text": lambda text: (text, []),
                 "_translate_variant_preserving_mentions": fake_variant,
                 "logger": types.SimpleNamespace(exception=lambda *a, **k: None),

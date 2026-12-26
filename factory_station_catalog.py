@@ -19,7 +19,7 @@ import unicodedata
 import conversation_context
 import translation_mentions
 
-BUILD_ID = "2026-12-24.2-equipment-display"
+BUILD_ID = "2026-12-26.1-aliases-are-facts"
 _PATH = Path(__file__).with_name("factory_station_data.json")
 
 
@@ -69,7 +69,19 @@ def fingerprint():
 STATION_DEPARTMENTS = catalog()["departments"]
 STATION_NAMES = catalog()["names"]
 STATION_CODES = catalog()["equipment"]
-FACTORY_STATION_ALIAS_RULES = tuple(catalog().get("aliases", ()))
+
+
+def station_aliases(text):
+    """Short forms that can only mean one official station (異型那站).
+
+    These are facts for the model and the validators; the author's sentence is
+    never rewritten. 「異型那邊」 is the packing station in one message and the
+    profile-bar line in the next, and only the whole sentence can tell which.
+    """
+    return [{"original": match.group(), "canonical_zh": rule["canonical_zh"], "canonical_id": rule["canonical_id"]}
+            for rule in catalog().get("aliases", ())
+            for pattern in rule["patterns"]
+            for match in re.finditer(pattern, str(text or ""))]
 
 _NUMBER = re.compile(r"(?<![A-Za-z0-9_.])\d+(?![A-Za-z0-9_]|\.\d)")
 _UNITS = re.compile(

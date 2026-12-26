@@ -31,7 +31,7 @@ from typing import Any, Iterable, Mapping
 
 
 FACTORY_MESSAGE_SEMANTICS_API_VERSION = 3
-FACTORY_MESSAGE_SEMANTICS_BUILD_ID = "2026-10-07.1-release-domain-ownership"
+FACTORY_MESSAGE_SEMANTICS_BUILD_ID = "2026-12-26.1-every-word-explained"
 
 _NUMBER = r"\d+(?:[.,]\d+)?"
 _MENTION_RE = re.compile(
@@ -256,6 +256,20 @@ _ZH_ATTENDANCE_EARLY_LEAVE_RE = re.compile(
     r"(?:太)?早(?:離開|离开|走|下班)",
     re.I,
 )
+
+# Every word a guard notice may contain. Whatever is left over (a name, a
+# negation, an exception) is not understood here and must reach the model.
+_ZH_GUARD_KNOWN_WORDS_RE = re.compile("|".join((
+    _ZH_ATTENDANCE_EARLY_LEAVE_RE.pattern,
+    r"(?:注意|維持|维持|保持|遵守)?(?:工作)?[紀纪]律",
+    r"(?:不要|不可|不能|別|别)?太?(?:鬆懈|松懈|散漫|懈怠)",
+    _ZH_GUARD_NOT_CLOSED_RE.pattern, _ZH_GUARD_CLOSE_RE.pattern,
+    r"被提醒|有人提醒|收到提醒", _ZH_GUARD_REMINDER_RE.pattern,
+    _ZH_GUARD_EQUIPMENT_SCOPE_RE.pattern,
+    "|".join(sorted(_ZH_MACHINE_GUARD_TERMS, key=len, reverse=True)),
+    r"需要|記得|记得|麻煩|麻烦|[隨随]手|立刻|立即|[馬马]上|用完|使用[完後后]|[開开][啟启][後后]|打[開开][後后]",
+    r"大家|同仁|人[員员]|[設设][備备]|[機机][台器]|[剛刚][剛刚才]?|一下|[要請请後后都的把將将再去,，、。.!！\s]",
+)), re.I)
 
 # A Chinese serial-verb message such as ``點名開車走了`` has an omitted human
 # actor: somebody attends the roll call and then leaves by driving.  ``開車``
@@ -2048,6 +2062,8 @@ def _build_zh_id_machine_guard_frame(source: str, frame: dict) -> dict:
     segments: list[dict[str, Any]] = []
     unparsed: list[str] = []
     for clause in _visible_zh_clauses(source):
+        if _ZH_GUARD_KNOWN_WORDS_RE.sub("", clause):
+            unparsed.append(clause)
         attendance = _ZH_ATTENDANCE_EARLY_LEAVE_RE.search(clause)
         if attendance:
             raw_modality = attendance.group("modality")
@@ -2114,7 +2130,8 @@ def _build_zh_id_machine_guard_frame(source: str, frame: dict) -> dict:
             })
             continue
 
-        unparsed.append(clause)
+        if clause not in unparsed:
+            unparsed.append(clause)
 
     guard_segments = [
         segment for segment in segments
@@ -3037,6 +3054,8 @@ def _build_zh_id_manual_data_handover_frame(source: str, frame: dict) -> dict:
         re.search(r"(?<![A-Za-z])ID(?![A-Za-z])", field_text, re.I)
         and "重量" in field_text
         and any(term in field_text for term in ("支數", "支数"))
+        # A further field (尺寸, 儲區) would be dropped from the fixed sentence.
+        and not re.sub(r"ID|重量|支[數数]|[、,，及和跟與与的\s]", "", field_text, flags=re.I)
     )
     start = _normalize_hm(time_range.group("start") if time_range else "")
     end = _normalize_hm(time_range.group("end") if time_range else "")

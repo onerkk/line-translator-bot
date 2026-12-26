@@ -43,7 +43,8 @@ def test_existing_asset_keeps_all_departments_names_equipment_and_aliases():
     assert app.STATION_NAMES is stations.STATION_NAMES
     assert app.STATION_CODES is stations.STATION_CODES
     assert app.STATION_DEPARTMENTS is stations.STATION_DEPARTMENTS
-    assert app.FACTORY_STATION_ALIAS_RULES is stations.FACTORY_STATION_ALIAS_RULES
+    assert stations.station_aliases("異型那站幫忙") == [{
+        "original": "異型那站", "canonical_zh": "異型包裝站", "canonical_id": "Stasiun packing barang bentuk khusus"}]
 
 
 @pytest.mark.parametrize("variant", [

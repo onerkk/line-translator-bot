@@ -122,15 +122,6 @@ class SemanticFrameTests(unittest.TestCase):
         self.assertTrue(fsa.should_force_review(frame))
         self.assertIn("production_priority", {c["claim_id"] for c in frame["claims"]})
 
-    def test_deterministic_rebuild_uses_current_source_slots(self):
-        source = "月底前大尺寸拋光棒材會密集大量進料，P7、P8本月先跑大尺寸，禁止先吊小尺寸占機慢跑。"
-        frame = fsa.build_source_frame(source, "zh", "id")
-        rebuilt = fsa.deterministic_rebuild(frame)
-        self.assertTrue(rebuilt)
-        self.assertIn("P7 dan P8", rebuilt)
-        self.assertNotIn("I5", rebuilt)
-        self.assertEqual(fsa.validate_translation(frame, rebuilt), (True, []))
-
     def test_relation_checks_reject_scattered_keywords(self):
         candidate = (
             "Sebelum akhir bulan, batang berukuran besar untuk mesin polishing akan tiba. "

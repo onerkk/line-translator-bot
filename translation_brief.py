@@ -15,12 +15,13 @@ from __future__ import annotations
 import re
 from typing import Any, Callable, Iterable, Mapping, Sequence, Tuple
 
+import factory_station_catalog
 import factory_terminology
 import glossary_enforcement
 import plant_handbook
 import translation_privacy
 
-BRIEF_BUILD_ID = "2026-12-26.1-message-brief"
+BRIEF_BUILD_ID = "2026-12-26.2-station-short-forms"
 
 # A reference must be about the same kind of statement. Below this similarity
 # the audit found only accidental overlaps (a broken bar -> a crate notice).
@@ -43,6 +44,10 @@ def terms_block(text: str, src: str, tgt: str, glossary: Mapping[str, Any] | Non
     rows: list[str] = []
     seen: set[str] = set()
     if src == "zh" and tgt == "id":
+        for alias in factory_station_catalog.station_aliases(text):
+            if alias["original"] not in seen and alias["original"] != alias["canonical_zh"]:
+                seen.add(alias["original"])
+                rows.append(f"{alias['original']} = {alias['canonical_id']}")
         matches = list(factory_terminology.collect_organization_matches(text, src, tgt, glossary))
         matches += list(factory_terminology.get_engine(glossary).match_zh(text, limit=30))
         for match in matches:

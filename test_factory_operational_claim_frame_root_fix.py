@@ -144,8 +144,6 @@ class FactoryOperationalClaimFrameRootFixTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("factory_semantic_audit:package_plus_pairs_relation_missing", issues)
 
-        self.assertEqual(audit.deterministic_rebuild(frame), good)
-
     def test_package_classifier_and_half_quantity_are_not_rod_bundles(self):
         frame = audit.build_source_frame(SCREENSHOT_PACKAGE_CORRECTION, "zh", "id")
         self.assertTrue(frame["active"])
@@ -154,7 +152,6 @@ class FactoryOperationalClaimFrameRootFixTests(unittest.TestCase):
 
         good = "@All bukan dua bungkus, melainkan satu setengah bungkus."
         self.assertTrue(audit.validate_translation(frame, good)[0])
-        self.assertEqual(audit.deterministic_rebuild(frame), good)
 
         screenshot_output = "@All bukan dua bundel, tetapi satu setengah bundel."
         ok, issues = audit.validate_translation(frame, screenshot_output)
@@ -167,16 +164,13 @@ class FactoryOperationalClaimFrameRootFixTests(unittest.TestCase):
         additive_source = "每人領一袋，另外再加4雙手套"
         additive_frame = audit.build_source_frame(additive_source, "zh", "id")
         self.assertTrue(additive_frame["flags"]["package_plus_pairs"])
-        self.assertEqual(
-            audit.deterministic_rebuild(additive_frame),
-            "Setiap orang mendapat satu bungkus ditambah 4 pasang.",
-        )
+        self.assertTrue(audit.validate_translation(
+            additive_frame, "Setiap orang mendapat satu bungkus ditambah 4 pasang.")[0])
 
         contents_source = "每人一包，裡面有12雙手套"
         contents_frame = audit.build_source_frame(contents_source, "zh", "id")
         self.assertTrue(contents_frame["flags"]["package_contains_pairs"])
         contents_target = "Setiap orang mendapat satu bungkus yang berisi 12 pasang."
-        self.assertEqual(audit.deterministic_rebuild(contents_frame), contents_target)
         self.assertTrue(audit.validate_translation(contents_frame, contents_target)[0])
 
         wrong_relation = "Setiap orang mendapat satu bungkus ditambah 12 pasang."

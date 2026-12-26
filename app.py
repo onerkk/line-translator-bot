@@ -250,7 +250,7 @@ _ZIP_UPDATE_LOCK = threading.Lock()
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-VERSION = "v3.60.0-plant-handbook-and-card-design-2026-12-26"
+VERSION = "v3.60.1-rules-read-every-word-2026-12-26"
 
 # v3.9.57: 啟動時偵測 gunicorn worker 數量,非 1 就警告
 # multi-worker 是群組漏顯示/設定不同步/費用偏低的根因
@@ -358,7 +358,7 @@ logger.info(
 )
 
 _EXPECTED_FACTORY_SEMANTIC_AUDIT_API_VERSION = 1
-_EXPECTED_FACTORY_SEMANTIC_AUDIT_BUILD_ID = "2026-12-24.1-scoped-modality"
+_EXPECTED_FACTORY_SEMANTIC_AUDIT_BUILD_ID = "2026-12-26.1-whole-turn-or-model"
 if (getattr(factory_semantic_audit_module, "FACTORY_SEMANTIC_AUDIT_API_VERSION", None)
         != _EXPECTED_FACTORY_SEMANTIC_AUDIT_API_VERSION
         or getattr(factory_semantic_audit_module, "FACTORY_SEMANTIC_AUDIT_BUILD_ID", None)
@@ -373,7 +373,7 @@ if (getattr(factory_semantic_audit_module, "FACTORY_SEMANTIC_AUDIT_API_VERSION",
     )
 
 _EXPECTED_FACTORY_MESSAGE_SEMANTICS_API_VERSION = 3
-_EXPECTED_FACTORY_MESSAGE_SEMANTICS_BUILD_ID = "2026-10-07.1-release-domain-ownership"
+_EXPECTED_FACTORY_MESSAGE_SEMANTICS_BUILD_ID = "2026-12-26.1-every-word-explained"
 if (getattr(factory_message_semantics_module, "FACTORY_MESSAGE_SEMANTICS_API_VERSION", None)
         != _EXPECTED_FACTORY_MESSAGE_SEMANTICS_API_VERSION
         or getattr(factory_message_semantics_module, "FACTORY_MESSAGE_SEMANTICS_BUILD_ID", None)
@@ -423,7 +423,7 @@ if (getattr(factory_translation_policy_module, "FACTORY_TRANSLATION_POLICY_API_V
     )
 logger.info("[FactoryPolicy] deployment verified %s", factory_translation_policy_module.health())
 
-_EXPECTED_FACTORY_STATION_CATALOG_BUILD_ID = "2026-12-24.2-equipment-display"
+_EXPECTED_FACTORY_STATION_CATALOG_BUILD_ID = "2026-12-26.1-aliases-are-facts"
 if factory_station_catalog_module.BUILD_ID != _EXPECTED_FACTORY_STATION_CATALOG_BUILD_ID:
     raise RuntimeError("ERP catalog deployment mismatch. Replace app.py, factory_station_catalog.py and factory_station_data.json together.")
 
@@ -1554,6 +1554,18 @@ def calc_cost_usd(provider, model, *, input_tok=0, output_tok=0,
     return cost
 
 
+def cache_storage_usd(provider, model, tokens, ttl="", service_tier=""):
+    """What keeping a prefix cached costs once, on top of reading it back."""
+    if not tokens or provider == "gemini":
+        return 0.0
+    if provider == "anthropic":
+        return (calc_cost_usd(provider, model, cache_write=tokens, cache_write_1h=tokens if ttl == "1h" else 0)
+                - calc_cost_usd(provider, model, cache_read=tokens))
+    return (calc_cost_usd(provider, model, input_tok=tokens, cache_write=tokens,
+                          cache_write_12h=tokens if ttl == "12h" else 0, service_tier=service_tier)
+            - calc_cost_usd(provider, model, input_tok=tokens, cached_input=tokens, service_tier=service_tier))
+
+
 def track_tokens(response, group_id=None):
     """雙 AI token 追蹤 + 即時精確記帳 (v3.9.53 治本).
 
@@ -1690,6 +1702,12 @@ def track_tokens(response, group_id=None):
                 "input": in_tok, "output": out_tok,
                 "cache_read": cached_input, "cache_write": cache_written, "reasoning": reasoning,
             }
+        _ttl = getattr(response, "_jy_cache_ttl", "") or (
+            "1h" if getattr(u, "cache_creation_1h_tokens", 0) else "")
+        for _key, _tokens in (("cache_write_usd", _delta["cache_write"]),
+                              ("prefix_write_usd", _delta["cache_read"] + _delta["cache_write"])):
+            _delta[_key] = cache_storage_usd(provider, model_used, _tokens, ttl=_ttl,
+                                             service_tier=getattr(response, "service_tier", ""))
 
         # 即時歸帳到群組(不靠 snapshot diff,直接傳 delta)
         response._jy_usage_delta = _delta
@@ -2725,7 +2743,6 @@ def _translation_cp_router_enabled():
 
 
 _RISK_ROUTE_OVERRIDE = ContextVar("risk_route_override", default=None)
-_RISK_ROUTE_DECISIONS = _collections.deque(maxlen=5000)
 
 
 def _risk_route_to_quality():
@@ -2764,17 +2781,37 @@ def _known_trap_cards(text):
     return ids
 
 
-def _note_risk_route_decision(hard):
-    """Share of LIVE messages the hybrid mode would upgrade (cost estimate input)."""
-    if getattr(_tl, "eval_no_cache", False):
-        return
-    _RISK_ROUTE_DECISIONS.append((time.time(), bool(hard)))
+def _message_is_hard(text):
+    """True when the router gives this message to the factory model."""
+    context = conversation_context.current_for(text) or {}
+    return bool(
+        translation_routing.assess(
+            text, "zh" if re.search(r"[\u4e00-\u9fff]", str(text or "")) else "id",
+            context=bool(context.get("entries")),
+        ).level >= translation_routing.HARD
+        or _translation_needs_upgrade_model(text)
+        or _known_trap_cards(text)
+    )
 
 
-def risk_route_share(hours=72):
-    cutoff = time.time() - hours * 3600
-    rows = [hard for ts, hard in list(_RISK_ROUTE_DECISIONS) if ts >= cutoff]
-    return (sum(rows) / len(rows) if rows else None), len(rows)
+def live_translation_usage(days=7):
+    """Real chat sentences, from the translation log: how many a day need a model, how many are hard.
+
+    Notices go to the notice model whatever is chosen for sentences, so they are
+    not counted. The counter this replaces sat inside pick_model and also counted
+    every judge call of /比較: that report said "0% hard" about its own judge.
+    """
+    now = time.time()
+    rows = [row for row in list(translation_log)
+            if row.get("ts", 0) >= now - days * 86400
+            and re.match(r"(?:gpt|claude|gemini)-", str(row.get("model") or ""))
+            and row.get("model") != _translation_cp_tier_models()[1]]
+    if not rows:
+        return None
+    span = (now - min(row["ts"] for row in rows)) / 86400
+    return {"messages": len(rows), "days": span, "per_day": len(rows) / span if span >= 1 else None,
+            "hard_share": sum(_message_is_hard(row.get("src", "")) for row in rows) / len(rows),
+            "hard_upgraded": _risk_route_to_quality()}
 
 
 def _translation_cp_tier_models():
@@ -2860,17 +2897,7 @@ def pick_model(text):
             and (len(text) if isinstance(text, str) else 0) >= model_threshold
         ):
             return _cp_quality_model
-        _context = conversation_context.current_for(text) or {}
-        _hard = (
-            translation_routing.assess(
-                text, "zh" if re.search(r"[\u4e00-\u9fff]", str(text or "")) else "id",
-                context=bool(_context.get("entries")),
-            ).level >= translation_routing.HARD
-            or _translation_needs_upgrade_model(text)
-            or bool(_known_trap_cards(text))
-        )
-        _note_risk_route_decision(_hard)
-        if _hard and _risk_route_to_quality():
+        if _risk_route_to_quality() and _message_is_hard(text):
             return _translation_factory_model()
         return _cp_routine_model
     try:
@@ -6387,157 +6414,6 @@ def factory_semantic_translate_equipment_status_id_zh(text):
     return None
 
 
-# 現場口語站別別名 → 正式站名。
-# 這一層只做「有明確站別語法證據」的正規化，避免把產品名「異型棒」誤當站別。
-# 新增其他口語站名時，只需在此表加入規則，不必往 prompt 或輸出後處理堆補丁。
-FACTORY_STATION_ALIAS_RULES = factory_station_catalog_module.FACTORY_STATION_ALIAS_RULES
-
-
-def resolve_factory_station_aliases(text):
-    """把有站別語法證據的現場簡稱正規化為正式站名。
-
-    Returns:
-        (normalized_text, matches)
-        matches: [{original, canonical_zh, canonical_id}]
-
-    不處理「異型棒／異型矯直機／異型拋光機」等產品或設備名稱；
-    因為規則要求後面必須出現站／邊／區或支援、幫忙等站別角色語法。
-    """
-    if not text or not isinstance(text, str):
-        return text, []
-    result = text
-    matches = []
-    for rule in FACTORY_STATION_ALIAS_RULES:
-        canonical = rule["canonical_zh"]
-        canonical_id = rule["canonical_id"]
-        for pattern in rule.get("patterns", ()):
-            def _replace(match, _canonical=canonical, _id=canonical_id):
-                original = match.group(0)
-                if original != _canonical:
-                    matches.append({
-                        "original": original,
-                        "canonical_zh": _canonical,
-                        "canonical_id": _id,
-                    })
-                return _canonical
-            result = re.sub(pattern, _replace, result)
-    return result, matches
-
-
-def detect_station_context(text):
-    """v3.11 (2026-05-26): 偵測訊息中出現的工廠站別/設備代碼,
-    回傳要注入翻譯 prompt 的「站別解析提示」字串。
-    沒命中任何站別/設備 → 回空字串(不污染 prompt)。
-    
-    偵測規則:
-    - 中文站名:必須是 STATION_NAMES 的 key 出現在 text 裡(不分大小寫不適用,中文無大小寫)
-    - 設備代碼:必須以 word boundary 出現(避免 H9 把「H9 號倉庫」誤判;
-              工廠 ID 慣例 H9/I18/E1 在前後通常有空白/標點/換行)
-    - 股別:STATION_DEPARTMENTS 的 key 出現在 text 裡
-    """
-    if not text:
-        return ""
-    station_text, found_aliases = resolve_factory_station_aliases(text)
-    found_stations = []   # [(站名, info), ...]
-    found_codes = []      # [(代碼, info), ...]
-    found_depts = []      # [(中文, 印尼), ...]
-    
-    # 1) 中文站名 — 直接 substring match(中文無 word boundary 概念)
-    #    為了避免「研磨機」也匹配到「研磨」,要按 key 長度由長到短排序,
-    #    並用 seen_spans 避免重疊命中。
-    seen_spans = []
-    for name in sorted(STATION_NAMES.keys(), key=len, reverse=True):
-        idx = station_text.find(name)
-        while idx >= 0:
-            span = (idx, idx + len(name))
-            # 檢查是否跟已命中重疊
-            overlap = False
-            for s, e in seen_spans:
-                if not (span[1] <= s or span[0] >= e):
-                    overlap = True
-                    break
-            if not overlap:
-                seen_spans.append(span)
-                found_stations.append((name, STATION_NAMES[name]))
-                break  # 同站名只取第一次出現
-            idx = station_text.find(name, idx + 1)
-    
-    # 與翻譯主流程共用設備辨識。明寫的機種和代碼一起判讀，避免短代碼覆蓋機種。
-    for _, code, row in factory_station_catalog_module.equipment_mentions(station_text):
-        if (code, row) not in found_codes:
-            found_codes.append((code, row))
-
-    # 3) 股別中文 — v3.13: 改先長後短 + seen_spans(複用站名那段模式),
-    #    避免「冷抽二股」與新增簡稱「二股」對同一段文字重複命中。
-    #    「冷抽二股X」→ 只命中「冷抽二股」;單獨「二股X」→ 命中簡稱「二股」。
-    dept_seen_spans = []
-    for dept in sorted(STATION_DEPARTMENTS.keys(), key=len, reverse=True):
-        idx = station_text.find(dept)
-        while idx >= 0:
-            span = (idx, idx + len(dept))
-            overlap = False
-            for s, e in dept_seen_spans:
-                if not (span[1] <= s or span[0] >= e):
-                    overlap = True
-                    break
-            if not overlap:
-                dept_seen_spans.append(span)
-                found_depts.append((dept, STATION_DEPARTMENTS[dept]))
-                break  # 同股別只取第一次出現
-            idx = station_text.find(dept, idx + 1)
-    
-    # 都沒命中 → 回空(不污染 prompt)
-    if not found_stations and not found_codes and not found_depts and not found_aliases:
-        return ""
-    
-    lines = ["【工廠 ERP 站別/設備識別(必須遵守)】"]
-    if found_aliases:
-        lines.append("檢測到現場口語站名（已正規化，必須使用正式站名）:")
-        for row in found_aliases:
-            lines.append(f"  - {row['original']} → {row['canonical_zh']} → {row['canonical_id']}")
-        lines.append("  注意：這裡的『異型』是異型包裝站，不是產品『異型棒』，也不是異型矯直／拋光設備。")
-    if found_depts:
-        lines.append("檢測到股別(department):")
-        for zh, idn in found_depts:
-            lines.append(f"  - {zh} → {idn}")
-    # v3.15: 製程詞雙義處理 — 研磨/削皮/拋光等既是站別(位置)也是工序(動作),
-    #   不可硬性一律當位置(否則「這批要研磨」會被誤譯成「去研磨站」)。
-    _PROC_VERBS = {"研磨", "削皮", "拋光", "倒角", "酸洗", "壓光", "切斷", "噴砂", "口付"}
-    if found_stations:
-        _clear = [(n, i) for n, i in found_stations if n not in _PROC_VERBS]
-        _ambig = [(n, i) for n, i in found_stations if n in _PROC_VERBS]
-        if _clear:
-            lines.append("檢測到站別/設備(這些是料件當前位置或目的站,不是要做的動作):")
-            for name, info in _clear:
-                meta = []
-                if info.get('no') is not None:
-                    meta.append(f"站號 {info['no']}")
-                if info.get('dept'):
-                    meta.append(str(info['dept']))
-                meta_text = ("(" + ",".join(meta) + ")") if meta else ""
-                lines.append(f"  - {name}{meta_text} → {info['id']}")
-        if _ambig:
-            lines.append("檢測到製程詞【雙義,必須先判斷是位置還是動作,不可因為它在站別表就一律當位置】:")
-            for name, info in _ambig:
-                lines.append(f"  - 「{name}」:位置義→「{info['id']}」(料在{info['dept']}該站);動作義→該道工序本身")
-            lines.append("    動作義譯法參考:研磨=digerinda/menggerinda、削皮=dikupas/peeling、拋光=dipoles、倒角=di-chamfer、酸洗=proses pickling、切斷=dipotong、噴砂=sandblasting、壓光=press polish、口付=pointing。")
-            lines.append("    判斷依據(先想清楚:這句在講「料在哪/送去哪」還是「對料做什麼」):")
-            lines.append("    • 位置義線索:X那邊/X站/X區/送去X/放到X/在X/拿到X/X那裡 → 翻成 stasiun X(位置)")
-            lines.append("    • 動作義線索:要X/X好了/X完/X中/正在X/已X/還沒X/重X/X不良/X品質 → 翻成該工序動作")
-    if found_codes:
-        lines.append("檢測到設備代碼(工廠 ERP 系統識別碼,不要翻譯成料件 ID 或音譯):")
-        for code, info in found_codes:
-            lines.append(f"  - {code}(站號 {info['station']}) → 中文「{info['zh']}」/ 印尼「{info['id']}」")
-    lines.append("規則:")
-    lines.append("  (a) 「再麻煩 X 優先放行/過帳/退庫」中的 X 是站別 → 翻成「stasiun X」,不是動作。")
-    lines.append("  (b) 「X 那邊」「X 站」「X 機」中的 X 是位置 → 翻成「di stasiun X」/「mesin X」。")
-    lines.append("  (c) 設備代碼(如 I18、BF2、E6)永遠保留原樣,不翻譯不音譯,加上中文/印尼設備名輔助理解。")
-    lines.append("  (d) 「放行」「過帳」「退庫」是 ERP 操作:放行=release data ke stasiun berikutnya,")
-    lines.append("      過帳=input data produksi ke sistem,退庫=kembalikan ke gudang。")
-    lines.append("  (e) 上方標【雙義】的製程詞:先判斷是位置還是動作再翻,不要因為它在站別表就一律翻成位置。")
-    return "\n".join(lines) + "\n"
-
-
 def _clean_factory_id(text):
     t = (text or "").strip().lower()
     t = re.sub(r"[。．.！!？?，,：:；;()（）\[\]{}]+", " ", t)
@@ -7605,7 +7481,7 @@ TAIWAN_FACTORY_GLOSSARY_HINT = """
 #   2) 一般 translate() 先分類這些原因語義;
 #   3) 表格/短標籤可 deterministic 輸出;
 #   4) 一般句子則把同一份 semantic_contract 注入 LLM / 品質閘門。
-_FACTORY_REASON_SEMANTICS_BUILD_ID = "2026-09-07.1-exact-reason-cell-scope"
+_FACTORY_REASON_SEMANTICS_BUILD_ID = "2026-12-26.2-header-holds-column-names-only"
 _FACTORY_REASON_ACTIONS = [
     {
         "key": "削皮",
@@ -7689,6 +7565,14 @@ _FACTORY_REASON_ACTIONS = [
     },
 ]
 
+# These also name a process, a station or a field. Typed in the chat they answer
+# somebody's question, so the model decides; in a reason column they are orders.
+_FACTORY_REASON_PLAIN_WORDS = frozenset((
+    "削皮", "削皮站", "削皮站別", "削皮暫別", "拋光", "抛光", "拋光製程", "倒角",
+    "退火", "退火製程", "退火站", "端漆", "毛重",
+))
+_FACTORY_REASON_LABEL_RE = re.compile(r"^\s*(?:處理原因|处理原因|原因[欄栏]?|原囚|理由)\s*[:：|｜]")
+
 _FACTORY_REASON_WRONG_ID_PATTERNS = (
     "nomor material", "sedang", "air palsu", "mengubah cetakan", "mengalir",
     "hentikan furnace", "inspeksi tengah", "menentukan spesifikasi", "ubah harga",
@@ -7754,12 +7638,22 @@ def _match_factory_reason_action(cell, reason_context=False):
     pos = cached[1].get((bool(reason_context), c))
     return actions[pos] if pos is not None else None
 
+_FACTORY_REASON_HEADER_ID_RE = re.compile(
+    r"(?:材料|料件|產品|产品|工單|工单|鋼捲|钢卷)?\s*(?<![A-Za-z0-9])ID(?![A-Za-z0-9])\s*(?:號碼|号码|編號|编号|號|号|欄|栏)?", re.I)
+# OCR may read 原因 as 原囚/原因欄, but it must remain a reason column, not 爐號/料號.
+_FACTORY_REASON_HEADER_REASON_RE = re.compile(r"(?:處理|处理|退庫|退库)?(?:原\s*[因囚困]|理由)(?:欄|栏)?")
+_FACTORY_REASON_HEADER_REST_RE = re.compile(
+    r"項次|项次|序號|序号|編號|编号|NO\.?|[\s|｜,，、:：;；/()（）\[\]【】與与和及._+*=#—–-]+", re.I)
+
+
 def _is_factory_reason_header_line(line):
+    """A header holds column names only; 「這些ID退庫的原因是什麼」 is a question."""
     s = line or ""
-    if not re.search(r"(?<![A-Za-z0-9])ID(?![A-Za-z0-9])", s, re.I):
+    if not (_FACTORY_REASON_HEADER_ID_RE.search(s) and _FACTORY_REASON_HEADER_REASON_RE.search(s)):
         return False
-    # OCR may read 原因 as 原囚/原因欄, but it must remain a reason column, not 爐號/料號.
-    return bool(re.search(r"原\s*[因囚困]|原因|理由|原因欄|原因栏|處理原因|处理原因", s))
+    for pattern in (_FACTORY_REASON_HEADER_ID_RE, _FACTORY_REASON_HEADER_REASON_RE, _FACTORY_REASON_HEADER_REST_RE):
+        s = pattern.sub(" ", s)
+    return not s.strip()
 
 def _parse_factory_reason_table_row(line):
     if not line or _is_factory_reason_header_line(line):
@@ -8066,6 +7960,10 @@ def _factory_reason_semantic_translate_zh_id(text):
 
     # Standalone short reason labels, including multiple labels sent as separate lines.
     chunks = [c.strip() for c in re.split(r"[\n\r,，;；、/]+", text) if c.strip()]
+    if (any(_compact_factory_reason_text(c) in _FACTORY_REASON_PLAIN_WORDS for c in chunks)
+            and not _FACTORY_REASON_LABEL_RE.match(text)
+            and not getattr(globals().get("_tl"), "from_image_ocr", False)):
+        return None
     if chunks and len("".join(chunks)) <= 40:
         mapped = []
         for chunk in chunks:
@@ -8077,6 +7975,16 @@ def _factory_reason_semantic_translate_zh_id(text):
         if mapped:
             return "\n".join(mapped)
     return None
+
+def _factory_reason_chat_fact(text):
+    """What a bare process word would mean in the ERP reason column (a note, not an answer)."""
+    word = _compact_factory_reason_text(text)
+    if word not in _FACTORY_REASON_PLAIN_WORDS:
+        return ""
+    entry = _match_factory_reason_action(word)
+    return (f"{word} as an ERP reason code = {entry['id']}. In chat it usually just names the process, "
+            "station or field; choose by <context>.") if entry else ""
+
 
 def _factory_reason_translation_contains(entry, translation_lower):
     for group in entry.get("required_groups", ()): 
@@ -8094,8 +8002,9 @@ def _factory_reason_contract_risk(text):
     # Avoid over-constraining ordinary prose like「削皮那邊」unless it is really a reason/list context.
     if not reason_context:
         compact = _compact_factory_reason_text(text)
-        short_exact = any(compact == _compact_factory_reason_text(v)
-                          for e in _FACTORY_REASON_ACTIONS for v in e.get("variants", (e["key"],)))
+        short_exact = compact not in _FACTORY_REASON_PLAIN_WORDS and any(
+            compact == _compact_factory_reason_text(v)
+            for e in _FACTORY_REASON_ACTIONS for v in e.get("variants", (e["key"],)))
         if not short_exact:
             return None
     return {
@@ -8382,11 +8291,8 @@ _SEM_QING_REQUEST_WORDS = (
     "請回覆", "請填", "請寫", "請記得", "請勿", "請不要", "請假", "申請", "邀請",
     "請到", "請去", "請來", "請叫", "請看", "請查", "請處理", "請簽", "請給",
 )
-_SEM_QING_FORBIDDEN_ID = (
-    "diminta", "minta", "meminta", "permintaan", "dimohon", "mohon", "dipesan", "pesanan", "requested", "request",
-)
 _SEM_QING_PREFERRED_ID = (
-    "traktir", "ditraktir", "dibayarin", "dibayar", "disponsori", "sponsor", "traktiran",
+    "traktir", "bayarin", "dibayar", "bayari", "ditanggung", "menanggung", "sponsor", "gratis",
 )
 _SEM_SPONSOR_ID_MAP = {
     "台北總部": "kantor pusat Taipei",
@@ -8399,9 +8305,6 @@ _SEM_SPONSOR_ID_MAP = {
     "班長": "kepala regu",
     "組長": "kepala regu",
     "主管": "atasan",
-}
-_SEM_BRAND_ID_MAP = {
-    "原萃": "Original Tea",
 }
 
 # v3.33.8: Factory incident/self-report semantic contract.
@@ -8792,17 +8695,6 @@ def _semantic_sponsor_to_id(sponsor_zh):
         return ""
     return _SEM_SPONSOR_ID_MAP.get(sponsor_zh, sponsor_zh)
 
-def _extract_semantic_item_brand_zh(text):
-    src = text or ""
-    m = re.search(r"飲料\s*[-－—:：]?\s*([^，,。；;（）()\s]{1,16})", src)
-    if m:
-        brand = m.group(1).strip()
-        return _SEM_BRAND_ID_MAP.get(brand, brand)
-    for zh, idn in _SEM_BRAND_ID_MAP.items():
-        if zh in src:
-            return idn
-    return ""
-
 def _classify_qing_sense_zh_id(text):
     """把中文『請』分類成 request / treat_sponsor / none。
     這是語義分類器，不是譯文替換器。
@@ -8836,8 +8728,6 @@ def _classify_qing_sense_zh_id(text):
             "evidence": (food_hits + (["explicit_treat_shape"] if explicit_treat else []))[:8],
             "sponsor_zh": sponsor_zh,
             "sponsor_id": sponsor_id,
-            "preferred_id_terms": list(_SEM_QING_PREFERRED_ID),
-            "forbidden_id_terms": list(_SEM_QING_FORBIDDEN_ID),
             "tm_bypass_allowed": False,   # 舊 TM 容易把這類句子污染成 diminta；必須驗證才可 bypass
             "nmt_allowed": False,         # Google/NMT 最容易把「請」當 request；高風險時一律走 LLM+contract
             "requires_validation": True,
@@ -8854,10 +8744,10 @@ def _classify_qing_sense_zh_id(text):
     }
 
 def _classify_factory_station_alias_zh_id(text):
-    """辨識中文現場站名簡稱，產生固定站名語義契約。"""
-    normalized, alias_matches = resolve_factory_station_aliases(text)
+    """明確寫「站」的異型包裝站才要求正式站名；「異型那邊」由整句語意決定。"""
+    alias_matches = factory_station_catalog_module.station_aliases(text)
     canonical = "異型包裝站"
-    if canonical not in (normalized or ""):
+    if canonical not in (text or "") and not alias_matches:
         return None
     return {
         "term": canonical,
@@ -9609,7 +9499,7 @@ def build_translation_semantic_contract_prompt(contract, *, organization_terms_s
             lines.append("</risk>")
         elif risk.get("sense") == "factory_station_canonical_name":
             lines.append("<risk term='異型包裝站' sense='factory_station_canonical_name'>")
-            lines.append("In this factory context, 異型那站/異型那邊 is the official station name 異型包裝站, not a product category and not a generic 'special goods station'.")
+            lines.append("異型站/異型那站 is the official station name 異型包裝站, not a product category and not a generic 'special goods station'.")
             lines.append("Translate the station name exactly as: Stasiun packing barang bentuk khusus.")
             lines.append("Keep 異型棒 separate: 異型棒 means batang profil khusus.")
             lines.append("</risk>")
@@ -9692,11 +9582,8 @@ def translation_satisfies_semantic_contract(contract, translation):
             if re.search(r"\byigu\b", low, flags=re.I):
                 return False, "factory_organization_romanization_leak"
         elif risk.get("term") == "請" and risk.get("sense") == "treat_sponsor_pay_for":
-            has_good = any(g in low for g in _SEM_QING_PREFERRED_ID)
-            has_bad = any(b in low for b in _SEM_QING_FORBIDDEN_ID)
-            if has_bad:
-                return False, "qing_treat_translated_as_request"
-            if not has_good:
+            # 同一句可以另有請託（「公司請的，麻煩自己拿」）；只檢查「請客」有沒有譯出來。
+            if not any(g in low for g in _SEM_QING_PREFERRED_ID):
                 return False, "qing_treat_missing_treat_sponsor_marker"
         elif risk.get("sense") == "id_zh_temporal_direction_boundary":
             if re.search(r"(加工|處理|作業|生產|啟動|運行|操作|使用)前(?:後端|前端|尾端|自由端|夾頭端|中段|側邊)", t):
@@ -9737,45 +9624,6 @@ def translation_satisfies_semantic_contract(contract, translation):
                 if entry and not _factory_reason_translation_contains(entry, low):
                     return False, "factory_reason_action_missing:" + key
     return True, ""
-
-def _semantic_rebuild_qing_treat_translation(src_text, contract, current_translation=""):
-    """Build a safe translation when every model route violates the contract.
-    This is not an exact-sentence replacement; it uses the classified sense + extracted slots.
-    """
-    compact = _semantic_compact_zh(src_text)
-    risk = None
-    for r in (contract or {}).get("risks", []):
-        if r.get("term") == "請" and r.get("sense") == "treat_sponsor_pay_for":
-            risk = r
-            break
-    if not risk:
-        return current_translation
-    sponsor_id = risk.get("sponsor_id") or _semantic_sponsor_to_id(_extract_semantic_sponsor_before_qing(src_text)) or "pihak yang traktir"
-    brand = _extract_semantic_item_brand_zh(src_text)
-
-    # Slot-based reconstruction for welfare announcements.
-    if "冰箱" in compact and any(k in compact for k in ("飲料", "罐裝", "罐")):
-        if "一人一罐" in compact or "每人一罐" in compact:
-            item = "minuman kaleng" + ((" " + brand) if brand else "")
-            return f"Di kulkas ada {item}, satu orang satu kaleng (ditraktir oleh {sponsor_id})."
-        if "一人一瓶" in compact or "每人一瓶" in compact:
-            item = "minuman botol" + ((" " + brand) if brand else "")
-            return f"Di kulkas ada {item}, satu orang satu botol (ditraktir oleh {sponsor_id})."
-        item = "minuman" + ((" " + brand) if brand else "")
-        return f"Di kulkas ada {item} (ditraktir oleh {sponsor_id})."
-
-    if "請客" in compact:
-        return f"Ini traktiran dari {sponsor_id}." if sponsor_id else "Ini traktiran."
-
-    # Generic safety: preserve model translation as much as possible, but remove request sense and add classified sponsor sense.
-    result = (current_translation or "").strip()
-    if result:
-        result = re.sub(r"\s*[（(]?\s*(?:diminta|minta|meminta|permintaan|dimohon|mohon|dipesan|pesanan|requested|request)[^）)]*[）)]?\s*", " ", result, flags=re.I).strip()
-        result = result.replace("\r\n", "\n").replace("\r", "\n")
-        result = re.sub(r"[^\S\n]+", " ", result).strip()
-        if result:
-            return f"{result} (ditraktir oleh {sponsor_id})"
-    return f"Ini ditraktir oleh {sponsor_id}."
 
 def _repair_factory_station_canonical_name(translation, required_id):
     """最後安全網：只修正已分類為異型包裝站的目標站名片段。
@@ -9855,8 +9703,6 @@ def enforce_translation_semantic_contract(contract, src_text, translation):
                     type(exc).__name__,
                 )
             return translation
-        elif risk.get("term") == "請" and risk.get("sense") == "treat_sponsor_pay_for":
-            return _semantic_rebuild_qing_treat_translation(src_text, contract, translation)
         if risk.get("sense") == "id_zh_temporal_direction_boundary":
             fixed = _fix_zh_temporal_direction_boundary(src_text, translation)
             ok2, _ = translation_satisfies_semantic_contract(contract, fixed)
@@ -9998,15 +9844,6 @@ def filter_semantic_contract_references(contract, refs):
 # Backward-compatible wrapper names used by older code/admin debug.
 def build_qing_treat_context_hint_zh_id(text):
     return build_translation_semantic_contract_prompt(build_translation_semantic_contract(text, "zh", "id"))
-
-def factory_semantic_translate_qing_treat_zh_id(text):
-    contract = build_translation_semantic_contract(text, "zh", "id")
-    if not contract.get("has_risk"):
-        return None
-    for risk in contract.get("risks", []):
-        if risk.get("term") == "請" and risk.get("sense") == "treat_sponsor_pay_for":
-            return _semantic_rebuild_qing_treat_translation(text, contract, "")
-    return None
 
 def _request_semantic_contract(text, src, tgt):
     """The contract already built for this very message, else a new one."""
@@ -11072,6 +10909,7 @@ def translate_openai(text, src, tgt, strict_no_source_script=False, repair_mode=
             text, src, tgt, glossary=GLOSSARY_LOOKUP, cards=_cards,
             cases=_prompt_contract.get("reference_cases") or (),
             facts=(translation_brief.tons_note(tqg_module.infer_implicit_quantity_units(text, src, tgt)),
+                   _factory_reason_chat_fact(text) if src == "zh" and tgt == "id" else "",
                    *al_module.learning_policy.advice(_prompt_contract.get("learned_policy"))),
             tone=_tone, preset=TONE_PRESETS.get(_tone, ""), custom_style=_tone_custom,
             variant=_translation_variant, context=_context_text,
@@ -13007,15 +12845,18 @@ def _post_restore_mentions_guard(candidate, mention_placeholders):
     return candidate.strip()
 
 
-def _translate_variant_preserving_mentions(canonical, src_lang, tgt_lang):
+def _translate_variant_preserving_mentions(canonical, src_lang, tgt_lang, author_text=None):
     """Run a quality-variant translation without exposing mention names.
+
+    ``canonical`` (chat spelling expanded) is for the local rules; the model reads
+    ``author_text``, exactly as in the first translation of the message.
 
     Postback modes intentionally call ``translate_openai`` directly to bypass
     normal cache/TM routing.  That path therefore needs the same immutable
     mention/name boundary as ``translate()`` rather than trusting the model to
     retain ``@(name)`` text.
     """
-    mention_protected, mention_map = protect_mentions(canonical)
+    mention_protected, mention_map = protect_mentions(author_text or canonical)
 
     # Natural / literal / formal buttons must change style only, never semantic
     # interpretation.  They historically called the provider directly and could
@@ -14684,7 +14525,6 @@ def translate(text, src, tgt):
             logger.error(
                 "[DeterministicShortcut] factory reason rejected; continuing to provider pipeline"
             )
-        canonical_text, _station_alias_matches = resolve_factory_station_aliases(text)
     # Mentions are immutable identity data, not translatable language.  Protect
     # them at the public translation boundary so every caller (group, DM,
     # postback, API, tests) gets the same behavior instead of relying on one
@@ -16398,8 +16238,8 @@ _LEARNING_EVAL_STATE = {"running": False, "last": None}
 _MODEL_COMPARE_STATE = {"running": False, "last": None}
 
 
-def _run_model_compare_and_push(group_id, limit=20):
-    """Background job for /比較: same hard sentences through each model, then push the table."""
+def _run_model_compare_and_push(group_id, limit=40):
+    """Background job for /比較: the same sentences through each model, then push the table."""
     import model_compare_live
     try:
         import sys as _sys_cmp
@@ -16408,6 +16248,8 @@ def _run_model_compare_and_push(group_id, limit=20):
         text = model_compare_live.summary_text(report, os.environ.get("RENDER_GIT_COMMIT", "")[:7])
         try:
             _event_log_write("model_compare", {"version": report.get("version"), "cases": report.get("cases"),
+                                               "mistakes": report.get("mistakes"), "monthly": report.get("monthly"),
+                                               "usage": report.get("usage"),
                                                "summary": [{k: s.get(k) for k in ("key", "n", "wrong", "avg_seconds",
                                                             "p90_seconds", "p50_seconds", "p95_seconds", "calls",
                                                             "priced", "directions", "cost_usd", "twd_per_1000", "models",
@@ -20351,15 +20193,15 @@ def handle_message(event):
         _cmp_match = re.fullmatch(r"/compare(?:\s+(\d{1,3}))?",
                                   line_command_catalog.normalize_command(text.strip()).strip())
         if _cmp_match and is_group_admin(getattr(source, "user_id", None)):
-            # Same reviewed hard sentences through every configured model:
-            # mistakes, seconds and cost side by side (runs in the background).
-            _n = max(5, min(60, int(_cmp_match.group(1) or 20)))
+            # The same sentences through every configured model: mistakes,
+            # seconds and cost side by side (runs in the background).
+            _n = max(5, min(60, int(_cmp_match.group(1) or 40)))
             if _MODEL_COMPARE_STATE["running"]:
                 _msg = "🧪 模型比較進行中，完成後會把結果傳到這個群組。"
             else:
                 _MODEL_COMPARE_STATE["running"] = True
                 threading.Thread(target=_run_model_compare_and_push, args=(group_id, _n), daemon=True).start()
-                _msg = (f"🧪 開始模型比較（{_n} 題 × 每個可用模型，約 {max(3, _n // 3)}～{max(6, _n // 2)} 分鐘），"
+                _msg = (f"🧪 開始模型比較（{_n} 題 × 每個可用模型，約 {max(2, _n // 8)}～{max(4, _n // 5)} 分鐘），"
                         "完成後會把結果傳到這個群組。")
             with ApiClient(configuration) as api_client:
                 MessagingApi(api_client).reply_message(ReplyMessageRequest(
@@ -22406,16 +22248,15 @@ def _execute_translation_variant(context, mode, group_id, user_id, preferred=Non
             result = context.get("translated", "")
         else:
             canonical = source_text
-            if src_lang == "zh" and tgt_lang == "id":
-                canonical, _ = resolve_factory_station_aliases(source_text)
-            elif src_lang == "id" and id_preprocessing_enabled:
+            if src_lang == "id" and id_preprocessing_enabled:
                 canonical, _ = normalize_indonesian_text(source_text)
             _variant_snapshot = _conversation_journal().sanitize(_tl.conversation_snapshot)
             if not get_conv_context_enabled(group_id):
-                _variant_snapshot = conversation_context.empty(group_id, canonical, "disabled")
+                _variant_snapshot = conversation_context.empty(group_id, source_text, "disabled")
             with conversation_context.scope(_variant_snapshot):
                 conversation_context.register_source_form(source_text, canonical)
-                result = _translate_variant_preserving_mentions(canonical, src_lang, tgt_lang)
+                result = _translate_variant_preserving_mentions(
+                    canonical, src_lang, tgt_lang, author_text=source_text)
         return result, src_lang, tgt_lang
     except Exception as exc:
         logger.exception("[translation_variant] %s failed: %s", mode, exc)

@@ -34,7 +34,7 @@ def test_ambiguous_single_character_requires_an_explicit_reason_cell(source):
 
 @pytest.mark.parametrize("source,target", [
     ("補毛重", WRONG), ("原因：補毛重", WRONG), ("原因欄：補", WRONG),
-    ("端漆", "Ubah warna cat ujung"), ("改TAG", "Input ulang data dan tempel ulang TAG"),
+    ("原因：端漆", "Ubah warna cat ujung"), ("改TAG", "Input ulang data dan tempel ulang TAG"),
     ("ID | 原因\n7H110003 | 補", "ID | Alasan\n7H110003 | " + WRONG),
     ("ID | 原因\n7H110003\n補", "ID | Alasan\n7H110003 | " + WRONG),
 ])
@@ -52,6 +52,29 @@ def test_complete_reason_labels_and_explicit_ocr_cells_keep_fast_translation(sou
 ])
 def test_unknown_reason_cells_cannot_be_invented_or_silently_dropped(source):
     assert app._factory_reason_semantic_translate_zh_id(source) is None
+
+
+@pytest.mark.parametrize("source", [
+    "這些ID退庫的原因是什麼", "把ID跟原因寫在單子上", "ID跟原因都要填", "ID 7H110003 退庫原因不明",
+])
+def test_a_sentence_about_ids_and_reasons_is_not_a_table_header(source):
+    assert not app._is_factory_reason_header_line(source)
+    assert app._factory_reason_semantic_translate_zh_id(source) is None
+
+
+@pytest.mark.parametrize("header", ["ID | 原因", "ID 原因", "材料ID｜處理原因", "項次 | ID | 原因欄 | ", "ID 與原因欄"])
+def test_column_names_alone_are_still_a_header(header):
+    assert app._is_factory_reason_header_line(header)
+
+
+@pytest.mark.parametrize("word", ["削皮", "倒角", "毛重", "端漆", "退火"])
+def test_a_bare_process_word_is_an_order_only_in_a_reason_column(word, monkeypatch):
+    """「毛重」 in the chat answers a question; on a photographed ERP list it means weigh again."""
+    assert app._factory_reason_semantic_translate_zh_id(word) is None
+    assert app._factory_reason_contract_risk(word) is None
+    assert word in app._factory_reason_chat_fact(word) and "context" in app._factory_reason_chat_fact(word)
+    monkeypatch.setattr(app._tl, "from_image_ocr", True, raising=False)
+    assert app._factory_reason_semantic_translate_zh_id(word)
 
 
 def test_reason_contract_does_not_invent_other_operations_from_single_characters():

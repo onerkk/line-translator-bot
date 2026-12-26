@@ -3713,16 +3713,15 @@
         "min_score": 16
       },
       "context": [
-        "本月目標後的數值與單位是分離欄位；原文只寫數值時，不得依工廠習慣自行增加 ton、kg、件或其他單位。",
+        "本月目標沒寫單位的數字是入庫噸數（使用者 2026-10-29 確認），印尼文寫 ton；人數、站數照原文，不可加上其他單位。",
         "同一通知中的提前告知請假、月底人力統計、落後上月、開多站追量與每天請假上限都是獨立且必須保留的關係。"
       ],
       "preferred_target_phrases": [
-        "Target bulan ini adalah 3800",
+        "Target bulan ini adalah 3800 ton",
         "mengoperasikan tiga stasiun untuk mengejar target",
         "tidak lebih dari 2 orang per hari"
       ],
       "forbidden_target_phrases": [
-        "3800 ton",
         "3800 kg"
       ],
       "requirements": [
@@ -3803,9 +3802,9 @@
       "examples": [
         {
           "source": "月底前有確認請假的再提前告知，上面要統計月底生產人力。\n本月目標3800，目前進度比上個月還落後，月底前應該都是開三站追量，麻煩盡量一天請假不超過2員。",
-          "target": "Bagi yang sudah memastikan akan mengambil cuti sebelum akhir bulan, mohon beri tahu lebih awal. Pihak manajemen perlu menghitung tenaga kerja produksi untuk akhir bulan. Target bulan ini adalah 3800. Saat ini progresnya lebih tertinggal dibandingkan bulan lalu. Hingga akhir bulan, kemungkinan tiga stasiun packing akan terus dioperasikan untuk mengejar target. Mohon usahakan agar jumlah karyawan yang mengambil cuti tidak lebih dari 2 orang per hari.",
-          "bad_target": "Target bulan ini 3800 ton. Saat ini progres masih lebih lambat dibandingkan bulan lalu.",
-          "reason": "來源沒有 ton，且不能漏掉開站追量與每日請假人數上限。"
+          "target": "Bagi yang sudah memastikan akan mengambil cuti sebelum akhir bulan, mohon beri tahu lebih awal. Pihak manajemen perlu menghitung tenaga kerja produksi untuk akhir bulan. Target bulan ini adalah 3800 ton. Saat ini progresnya lebih tertinggal dibandingkan bulan lalu. Hingga akhir bulan, kemungkinan tiga stasiun packing akan terus dioperasikan untuk mengejar target. Mohon usahakan agar jumlah karyawan yang mengambil cuti tidak lebih dari 2 orang per hari.",
+          "bad_target": "Target bulan ini 3800 kg. Saat ini progres masih lebih lambat dibandingkan bulan lalu.",
+          "reason": "本月目標是入庫噸數，不是公斤；也不能漏掉開站追量與每日請假人數上限。"
         }
       ]
     },

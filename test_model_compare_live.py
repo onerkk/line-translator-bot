@@ -69,7 +69,7 @@ def test_forced_route_does_not_leak_into_other_threads():
     assert seen == ["openai"]
 
 
-OPENAI = ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol"]
+OPENAI = ["gpt-6-luna", "gpt-6.1-terra"]
 
 
 def test_report_scores_each_model_on_the_same_new_sentences():
@@ -99,6 +99,8 @@ def test_report_scores_each_model_on_the_same_new_sentences():
     assert by["current"]["kinds"] == {"everyday": {"scored": 2, "wrong": 2}, "reviewed": {"scored": 2, "wrong": 2}}
     text = cmp.summary_text(report, "abc1234")
     assert "現行設定：錯 4/4" in text and "Claude Sonnet 5.6：錯 0/4" in text and "數量錯" in text
+    # the reader sees the sentence and what was written, not an item number
+    assert "✗ 新句 " in text and "① salah" in text
 
 
 def test_missing_translation_counts_as_wrong_and_unavailable_providers_are_skipped():
@@ -186,39 +188,147 @@ def test_hard_sentences_use_the_factory_model_and_the_switch_turns_it_off(monkey
     assert app.pick_model(trap) == routine
 
 
-def test_live_hard_share_counts_live_traffic_only(monkeypatch):
-    monkeypatch.setattr(app, "_RISK_ROUTE_DECISIONS", app._collections.deque(maxlen=10))
-    app._note_risk_route_decision(True)
-    app._note_risk_route_decision(False)
-    app._tl.eval_no_cache = True
-    try:
-        app._note_risk_route_decision(True)
-    finally:
-        app._tl.__dict__.pop("eval_no_cache", None)
-    assert app.risk_route_share() == (0.5, 2)
+def test_usage_comes_from_real_messages_and_the_judge_is_not_one(monkeypatch):
+    """The judge asks pick_model for a model; it was counted as 65 easy chat messages."""
+    import time
+    now = time.time()
+    trap, plain = "可以請她們先放這一把嗎", "今天加班"
+    rows = [{"ts": now - 2 * 86400 + n, "src": trap if n % 4 == 0 else plain, "model": "gpt-6-luna"} for n in range(40)]
+    rows += [{"ts": now, "src": trap, "model": "cache"}, {"ts": now, "src": trap, "model": "gpt-6.2-sol"},
+             {"ts": now - 30 * 86400, "src": trap, "model": "gpt-6-luna"}]
+    monkeypatch.setattr(app, "translation_log", rows)
+    for _ in range(50):
+        app.pick_model("評分")
+    usage = app.live_translation_usage()
+    assert usage["messages"] == 40 and usage["hard_share"] == 0.25 and round(usage["per_day"]) == 20
+    monkeypatch.setattr(app, "translation_log", rows[36:40])
+    assert app.live_translation_usage()["per_day"] is not None
+    monkeypatch.setattr(app, "translation_log", [{"ts": now - 60, "src": plain, "model": "gpt-6-luna"}])
+    assert app.live_translation_usage()["per_day"] is None          # An hour of data is not a daily rate.
+    monkeypatch.setattr(app, "translation_log", [])
+    assert app.live_translation_usage() is None
 
 
-def test_paired_diff_and_live_cost_estimate_and_judge_choice(monkeypatch):
-    configs = [("current", "現行設定", None, None), ("gpt-6-luna", "Luna", "openai", "gpt-6-luna"),
-               ("gpt-6.1-terra", "Terra", "openai", "gpt-6.1-terra")]
+CONFIGS = [("current", "現行設定", None, None), ("gpt-6-luna", "全部用 Luna", "openai", "gpt-6-luna"),
+           ("gpt-6.1-terra", "全部用 Terra", "openai", "gpt-6.1-terra")]
+
+
+def _fake_models(asked, wrong=lambda model, text: False):
+    """Pinned translations; the pipeline reports which model live routing wanted."""
     def translate(app_module, text, src, tgt, provider, model):
-        ok = model == "gpt-6.1-terra" or (model is None and len(text) % 2 == 0)
-        return {"output": "ok" if ok else "bad", "seconds": 1.0, "models": [], "calls": 1, "errors": [], "priced": True,
-                "cost_usd": {None: 0.001, "gpt-6-luna": 0.0002, "gpt-6.1-terra": 0.002}[model]}
-    monkeypatch.setattr(app, "risk_route_share", lambda hours=72: (0.25, 500))
+        asked.append((provider, model))
+        live = "gpt-6.1-terra" if len(text) % 2 else "gpt-6-luna"
+        used = model or live
+        return {"output": ("bad " if wrong(used, text) else "ok ") + used, "seconds": 1.0, "models": [used], "calls": 1,
+                "errors": [], "priced": True, "live_model": live, "storage_usd": {used: 0.01},
+                "cost_usd": {"gpt-6-luna": 0.0002, "gpt-6.1-terra": 0.002}[used]}
+    return translate
+
+
+def _run(configs=CONFIGS, wrong=lambda model, text: False, asked=None, limit=8):
     counter = iter(range(100))
-    report = cmp.run(app, limit=8, seed=2, judge_model="j", variant_model="v", configs=configs,
-                     variant_fn=lambda a, c, m: "句" * (next(counter) + 1), translate_fn=translate,
-                     judge_fn=lambda a, c, v, o, m: {"correct": o == "ok", "error": "" if o == "ok" else "錯"})
+    return cmp.run(app, limit=limit, seed=2, judge_model="j", variant_model="v", configs=configs,
+                   variant_fn=lambda a, c, m: "句" * (next(counter) + 1),
+                   translate_fn=_fake_models([] if asked is None else asked, wrong),
+                   judge_fn=lambda a, c, v, o, m: {"correct": o.startswith("ok"), "error": "" if o.startswith("ok") else "錯"})
+
+
+def test_live_setup_reuses_the_answer_of_the_model_it_would_ask():
+    """Luna twice on the same sentence once gave "Luna saved it" and "the live setup failed"."""
+    asked = []
+    report = _run(asked=asked, wrong=lambda model, text: model == "gpt-6-luna" and len(text) % 3 == 0)
+    assert all(provider == "openai" for provider, _ in asked) and len(asked) == 2 * report["cases"]
+    rows = {key: {r["variant"]: r for r in report["rows"][key]["rows"]} for key in ("current", "gpt-6-luna", "gpt-6.1-terra")}
+    for text, row in rows["current"].items():
+        assert row["output"] == rows["gpt-6.1-terra" if len(text) % 2 else "gpt-6-luna"][text]["output"]
     by = {e["key"]: e for e in report["summary"]}
-    assert len(by["gpt-6.1-terra"]["fixes"]) == by["current"]["wrong"] > 0 and by["gpt-6.1-terra"]["breaks"] == []
-    # 75% ordinary sentences on Luna, 25% hard ones on Terra
-    assert report["live_twd_per_1000"] == round(by["gpt-6-luna"]["twd_per_1000"] * 0.75
-                                                + by["gpt-6.1-terra"]["twd_per_1000"] * 0.25, 1)
+    assert by["gpt-6-luna"]["fixes"] == []                          # Luna cannot beat its own answers.
+    assert by["current"]["models"].keys() <= {"gpt-6-luna", "gpt-6.1-terra"}
+
+
+def test_monthly_cost_uses_real_volume_and_counts_the_stored_handbook(monkeypatch):
+    monkeypatch.setattr(app, "live_translation_usage", lambda days=7: {"messages": 90, "days": 3.0, "per_day": 30.0, "hard_share": 0.25})
+    report = _run()
+    monthly = {row["key"]: row["twd"] for row in report["monthly"]}
+    luna, terra, keep = 0.0002 * 32, 0.002 * 32, 60 * 0.02 * 32      # two directions, twice a day
+    assert monthly["gpt-6-luna"] == round(900 * luna + keep) and monthly["gpt-6.1-terra"] == round(900 * terra + keep)
+    assert monthly["current"] == round(900 * (0.75 * luna + 0.25 * terra) + 2 * keep)
     text = cmp.summary_text(report)
-    assert "比現行：救回" in text and "平常訊息裡約 25% 屬於困難句" in text and "平常訊息錯" in text
+    assert "難句約 25%" in text and "估每月上限" in text and f"現行 NT${monthly['current']}" in text
+    # with TRANSLATION_RISK_TO_QUALITY=0 the live setup is Luna alone
+    off = cmp._monthly({e["key"]: e for e in report["summary"]}, dict(report["usage"], hard_upgraded=False))
+    assert off[0]["twd"] == monthly["gpt-6-luna"]
+    monkeypatch.setattr(app, "live_translation_usage", lambda days=7: {"messages": 3, "days": 0.1, "per_day": None, "hard_share": 0.0})
+    assert "還不到一天" in cmp.summary_text(_run())
+
+
+def test_storing_the_handbook_is_not_charged_to_whoever_runs_first(monkeypatch):
+    def translate_text(app_module, text, src, tgt, hide_learning):
+        cmp.ai_provider._CALL_RECORDER.get().append({
+            "provider": "openai", "model": "gpt-6.1-terra", "live_model": "gpt-6.1-terra", "cost_usd": 0.017,
+            "cache_write_usd": 0.016, "prefix_write_usd": 0.016, "priced": True, "seconds": 1.0, "error": ""})
+        return "ok"
+    monkeypatch.setattr(cmp.learning_eval_live, "translate_text", translate_text)
+    first = cmp.translate_with(app, "x", "zh", "id", "openai", "gpt-6.1-terra")
+    assert round(first["cost_usd"], 6) == 0.001 and first["storage_usd"] == {"gpt-6.1-terra": 0.016}
+    write = app.cache_storage_usd("openai", "gpt-6.1-terra", 1_000_000, ttl="12h")
+    assert round(write, 4) == round(2.5 - 0.05, 4)                   # list price 2026-12-26
+    assert app.cache_storage_usd("gemini", "gemini-3.5-flash-lite", 1000) == 0.0
+
+
+def test_a_rule_made_answer_is_not_scored_as_a_missing_model(monkeypatch):
+    monkeypatch.setattr(cmp.learning_eval_live, "translate_text", lambda *a, **k: "Sudah di-release.")
+    assert cmp.translate_with(app, "放了", "zh", "id", "openai", "gpt-6-luna")["output"] == "Sudah di-release."
+
+    def unsent(*args, **kwargs):
+        cmp.ai_provider._CALL_RECORDER.get().append({"provider": "", "model": "", "live_model": "gpt-6-luna",
+                                                     "cost_usd": 0.0, "seconds": 0.0, "error": "not sent"})
+        return "public translator"
+    monkeypatch.setattr(cmp.learning_eval_live, "translate_text", unsent)
+    assert cmp.translate_with(app, "放了", "zh", "id", "openai", "gpt-6-luna")["output"].startswith("[error")
+
+    def answered_then_refused(*args, **kwargs):
+        cmp.ai_provider._CALL_RECORDER.get().append({
+            "provider": "openai", "model": "gpt-6-luna", "live_model": "gpt-6-luna", "cost_usd": 0.0002,
+            "priced": True, "seconds": 1.0, "error": ""})
+        unsent()                                     # The one-request budget stopped a second try.
+        return "Sudah."
+    monkeypatch.setattr(cmp.learning_eval_live, "translate_text", answered_then_refused)
+    row = cmp.translate_with(app, "放了", "zh", "id", "openai", "gpt-6-luna")
+    assert row["priced"] and row["calls"] == 1 and row["errors"] == [] and row["output"] == "Sudah."
+
+
+def test_same_sentence_wrong_everywhere_points_at_the_program():
+    report = _run(wrong=lambda model, text: text == "句")
+    mistake = next(m for m in report["mistakes"] if m["source"] == "句")
+    assert {k for a in mistake["answers"] for k in a["keys"]} == {"current", "gpt-6-luna", "gpt-6.1-terra"}
+    mistake["strongest"] = False
+    text = cmp.summary_text(report)
+    assert "每個模型都錯，最貴的 Sol 也錯" in text and "換模型沒有用" in text
+
+
+def test_small_differences_are_called_chance():
+    assert cmp._chance(1, 2) == 1.0 and cmp._chance(0, 0) == 1.0
+    assert cmp._chance(0, 5) > 0.05 > cmp._chance(0, 6)
+    text = cmp.summary_text(_run(wrong=lambda model, text: model == "gpt-6-luna" and text == "句" * 2))
+    assert "分不出哪個模型比較準" in text and "/比較 60" in text
+    text = cmp.summary_text(_run(wrong=lambda model, text: model == "gpt-6-luna" and len(text) % 2, limit=40))
+    assert "全部用 Luna 明顯比現行差" in text
+
+
+def test_judge_choice():
     assert cmp.pick_judge(lambda p: True, lambda p: p == "anthropic") == ("gemini", "gemini-3.5-flash-lite")
     assert cmp.pick_judge(lambda p: p == "openai", lambda p: False) == (None, "gpt-6.2-sol")
+
+
+def test_the_judge_knows_what_the_owner_confirmed(monkeypatch):
+    prompts = []
+    monkeypatch.setattr(cmp.learning_eval_live, "_ask",
+                        lambda app_module, model, prompt, max_tokens: prompts.append(prompt) or '{"correct": true, "error": ""}')
+    reviewed = {"source": "a", "original": "b", "corrected": "c", "reason": "d"}
+    for case in (cmp.everyday_cases(1, seed=4)[0], reviewed):
+        cmp.judge(app, case, "x", "y", "m")
+    assert all("without naming a crane" in p and "pak / bos" in p for p in prompts)
 
 
 def test_everyday_messages_are_judged_against_their_reference(monkeypatch):

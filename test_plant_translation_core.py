@@ -47,7 +47,7 @@ def test_owner_decisions_reach_every_chinese_message(wording):
     assert wording in ZH_ID
 
 
-@pytest.mark.parametrize("wording", ["Bosa (plant slang) 設備", "cuti tahunan 特休", "雷射測徑儀", "never 先生 / 大哥", "6,7 ton = 6.7 噸"])
+@pytest.mark.parametrize("wording", ["Bosa (plant slang) 設備", "cuti tahunan 特休", "雷射測徑儀", "never guess a title (班長, 老闆, 先生, 大哥)", "6,7 ton = 6.7 噸"])
 def test_owner_decisions_reach_every_indonesian_message(wording):
     assert wording in ID_ZH
 
@@ -210,7 +210,7 @@ def test_health_reports_which_handbook_is_live():
     with app.app.test_request_context("/health"):
         report = app.health()      # The route itself; a client would also start the background workers.
     assert report["plant_handbook"] == {"build": plant_handbook.HANDBOOK_BUILD_ID, "fingerprint": plant_handbook.fingerprint(GLOSSARY)}
-    assert report["version"].startswith("v3.60.0") and report["card_design_build"]
+    assert report["version"].startswith("v3.60.1") and report["card_design_build"]
 
 
 def test_exam_is_large_balanced_and_uses_invented_names_only():

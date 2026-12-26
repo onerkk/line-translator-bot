@@ -279,13 +279,13 @@ def test_style_buttons_cannot_reintroduce_a_provider_semantic_error():
 
 def test_release_contract_runs_the_new_behavioral_self_test_at_boot():
     app_source = (ROOT / "app.py").read_text(encoding="utf-8")
-    assert 'VERSION = "v3.60.0-plant-handbook-and-card-design-2026-12-26"' in app_source
+    assert 'VERSION = "v3.60.1-rules-read-every-word-2026-12-26"' in app_source
     assert (
         '_EXPECTED_FACTORY_MESSAGE_SEMANTICS_BUILD_ID = '
-        '"2026-10-07.1-release-domain-ownership"'
+        '"2026-12-26.1-every-word-explained"'
     ) in app_source
     assert '_EXPECTED_EXPRESSIVE_ASSETS_VERSION = "2026-09-02.1-operational-record-context"' in app_source
     assert f'_EXPECTED_QG_BUILD_ID = "{quality_gate.QUALITY_GATE_BUILD_ID}"' in app_source
     health = semantics.health()
-    assert health["build_id"] == "2026-10-07.1-release-domain-ownership"
+    assert health["build_id"] == "2026-12-26.1-every-word-explained"
     assert health["self_test"]["ok"] is True

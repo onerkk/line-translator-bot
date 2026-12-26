@@ -29,7 +29,7 @@ STAFFING_SOURCE = (
 STAFFING_TARGET = (
     "Bagi yang sudah memastikan akan mengambil cuti sebelum akhir bulan, mohon beri tahu lebih awal. "
     "Pihak manajemen perlu menghitung tenaga kerja produksi untuk akhir bulan. "
-    "Target bulan ini adalah 3800. Saat ini progresnya lebih tertinggal dibandingkan bulan lalu. "
+    "Target bulan ini adalah 3800 ton. Saat ini progresnya lebih tertinggal dibandingkan bulan lalu. "
     "Hingga akhir bulan, kemungkinan tiga stasiun packing akan terus dioperasikan untuk mengejar target. "
     "Mohon usahakan agar jumlah karyawan yang mengambil cuti tidak lebih dari 2 orang per hari."
 )
@@ -93,12 +93,8 @@ class FactoryOperationalStatusTranslationRootFixTests(unittest.TestCase):
 
     def test_night_roll_call_is_attendance_not_assembly(self):
         frame = semantic_audit.build_source_frame(ATTENDANCE_SOURCE, "zh", "id")
-        self.assertEqual(
-            semantic_audit.translate_source_directly(
-                ATTENDANCE_SOURCE, "zh", "id"
-            ),
-            ATTENDANCE_TARGET,
-        )
+        self.assertEqual(guard.exact_verified_target(ATTENDANCE_SOURCE, "zh", "id"), ATTENDANCE_TARGET)
+        self.assertTrue(semantic_audit.validate_translation(frame, ATTENDANCE_TARGET)[0])
         old_bad = (
             "Mulai minggu depan, apel malam ditiadakan dan diganti dengan "
             "pemeriksaan acak oleh bagian K3 yang datang ke pabrik tanpa jadwal tetap."
@@ -110,17 +106,15 @@ class FactoryOperationalStatusTranslationRootFixTests(unittest.TestCase):
             issues,
         )
 
-    def test_bare_monthly_target_cannot_gain_a_unit(self):
+    def test_bare_monthly_target_is_tons_and_nothing_else(self):
+        # Owner, 2026-10-29: the foreman's monthly and daily targets are intake
+        # tonnage, also when the message leaves the unit out.
         frame = semantic_audit.build_source_frame(STAFFING_SOURCE, "zh", "id")
         self.assertEqual(frame["counts"]["monthly_production_target"], 3800)
         self.assertEqual(frame["units"]["monthly_production_target"], "")
-        self.assertEqual(
-            semantic_audit.translate_source_directly(
-                STAFFING_SOURCE, "zh", "id"
-            ),
-            STAFFING_TARGET,
-        )
-        old_bad = STAFFING_TARGET.replace("3800.", "3800 ton.")
+        self.assertEqual(guard.exact_verified_target(STAFFING_SOURCE, "zh", "id"), STAFFING_TARGET)
+        self.assertTrue(semantic_audit.validate_translation(frame, STAFFING_TARGET)[0])
+        old_bad = STAFFING_TARGET.replace("3800 ton.", "3800 kg.")
         ok, issues = semantic_audit.validate_translation(frame, old_bad)
         self.assertFalse(ok)
         self.assertIn(
@@ -129,10 +123,22 @@ class FactoryOperationalStatusTranslationRootFixTests(unittest.TestCase):
         )
 
         explicit_source = STAFFING_SOURCE.replace("目標3800", "目標3800噸")
-        explicit_target = semantic_audit.translate_source_directly(
-            explicit_source, "zh", "id"
+        explicit = semantic_audit.build_source_frame(explicit_source, "zh", "id")
+        self.assertTrue(semantic_audit.validate_translation(explicit, STAFFING_TARGET)[0])
+        self.assertIn(
+            "factory_semantic_audit:explicit_monthly_target_unit_missing",
+            semantic_audit.validate_translation(explicit, STAFFING_TARGET.replace("3800 ton.", "3800."))[1],
         )
-        self.assertIn("Target bulan ini adalah 3800 ton.", explicit_target)
+
+    def test_announcements_are_never_rebuilt_from_keywords(self):
+        """A known phrase in a clause is not the whole clause: the model translates announcements."""
+        for source in (
+            ATTENDANCE_SOURCE, STAFFING_SOURCE, QIWO_SOURCE,
+            ATTENDANCE_SOURCE.rstrip("。") + "嗎？",
+            QIWO_SOURCE.replace("下班前", "阿明不用，其他人下班前"),
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(semantic_audit.translate_source_directly(source, "zh", "id"), "")
 
     def test_equipment_code_rusak_is_a_functional_machine_failure(self):
         frame = message_semantics.build_frame("i15 rusak", "id", "zh")
@@ -161,10 +167,7 @@ class FactoryOperationalStatusTranslationRootFixTests(unittest.TestCase):
         )
 
     def test_qiwo_items_counts_size_and_checkbox_are_linked(self):
-        self.assertEqual(
-            semantic_audit.translate_source_directly(QIWO_SOURCE, "zh", "id"),
-            QIWO_TARGET,
-        )
+        self.assertEqual(guard.exact_verified_target(QIWO_SOURCE, "zh", "id"), QIWO_TARGET)
         frame = quantity_semantics.build_frame("帽子一頂", "zh", "id")
         self.assertEqual(frame["atoms"][0]["classifier"], "頂")
         self.assertEqual(frame["atoms"][0]["canonical_id"], "buah")

@@ -2851,6 +2851,12 @@ def chat_complete(model, messages, max_tokens=None, max_completion_tokens=None,
     message fell straight through to a public translator without plant terms.
     """
     _ensure_initialized()
+    # A comparison wants to know which model live routing asked for, and that a
+    # request which never left (no key, open circuit) is not a rule-made answer.
+    live_model, recorder = str(model or ""), _CALL_RECORDER.get()
+    if recorder is not None:
+        recorder.append({"provider": "", "model": "", "live_model": live_model, "cost_usd": 0.0,
+                         "seconds": 0.0, "error": "not sent"})
     required_capability = str(kwargs.pop("required_capability", "chat") or "chat")
     preference = kwargs.pop("provider_preference", None)
     probe = kwargs.pop("diagnostic_probe", None)
@@ -2903,7 +2909,8 @@ def chat_complete(model, messages, max_tokens=None, max_completion_tokens=None,
         if budget is not None:
             budget["attempts"] += 1
         started = time.monotonic()
-        recorder = _CALL_RECORDER.get()
+        if recorder and recorder[-1]["error"] == "not sent":
+            recorder.pop()
         try:
             response = _dispatch_provider(provider, timeout=max(0.1, seconds), model=route_model, messages=messages,
                 max_tokens=max_tokens, max_completion_tokens=max_completion_tokens,
@@ -2912,8 +2919,8 @@ def chat_complete(model, messages, max_tokens=None, max_completion_tokens=None,
                 top_logprobs=top_logprobs, logit_bias=logit_bias, stop=stop, **kwargs)
         except Exception as exc:
             if recorder is not None:
-                recorder.append({"provider": provider, "model": str(route_model or ""), "cost_usd": 0.0,
-                                 "seconds": time.monotonic() - started, "error": type(exc).__name__})
+                recorder.append({"provider": provider, "model": str(route_model or ""), "live_model": live_model,
+                                 "cost_usd": 0.0, "seconds": time.monotonic() - started, "error": type(exc).__name__})
             if _is_quota_exhausted_error(exc, provider=provider) and probe is None:
                 _auto_switch_on_exhaust(provider, exc)
             if _is_provider_failover_error(exc):
@@ -2933,7 +2940,10 @@ def chat_complete(model, messages, max_tokens=None, max_completion_tokens=None,
             delta = getattr(response, "_jy_usage_delta", None) or {}
             recorder.append({"provider": provider,
                              "model": str(delta.get("model") or getattr(response, "model", "") or route_model or ""),
+                             "live_model": live_model,
                              "cost_usd": float(delta.get("cost_usd") or 0.0),
+                             "cache_write_usd": float(delta.get("cache_write_usd") or 0.0),
+                             "prefix_write_usd": float(delta.get("prefix_write_usd") or 0.0),
                              "priced": delta.get("cost_usd") is not None, "seconds": elapsed, "error": ""})
         return response, elapsed
 

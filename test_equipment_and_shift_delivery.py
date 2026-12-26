@@ -37,15 +37,13 @@ MONITOR = "入庫時間跟每四小時入庫量再幫忙注意一下"
     ("B6-P", "zh", "B6-P", 452, "polishing"),
     ("E6今天停止使用，另外一台拋光機維修中", "zh", "E6", 420, "cold drawing"),
 ])
-def test_explicit_label_shared_by_both_prompt_routes(source, src, code, station, process):
+def test_explicit_label_decides_which_machine_is_meant(source, src, code, station, process):
     document, _ = prompt_document(source, src, "zh" if src == "id" else "id")
     facts = [row for row in document["facts"] if "equipment" in row]
     assert len(facts) == 1 and facts[0]["equipment"] == code
     assert facts[0]["station"] == station and process in facts[0]["id"]
-    legacy = app.detect_station_context(source)
-    assert f"{code}(站號 {station})" in legacy and process in legacy
     if code in ("E6", "E7") and station == 452:
-        assert all(name not in str(facts) + legacy for name in ("冷抽機", "cold drawing", "B6-P", "B7-P"))
+        assert all(name not in str(facts) for name in ("冷抽機", "cold drawing", "B6-P", "B7-P"))
 
 
 def test_machine_records_are_local_and_long_codes_are_atomic():

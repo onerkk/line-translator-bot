@@ -1,114 +1,63 @@
-import ast
+"""異型站 is one station; 異型那邊 depends on the sentence; nobody rewrites the author's words."""
 import json
-import re
-import unittest
-import factory_station_catalog
 from pathlib import Path
 
+import pytest
+
+import app
+import factory_station_catalog as stations
+import translation_brief
+
 ROOT = Path(__file__).resolve().parent
+OFFICIAL = "Stasiun packing barang bentuk khusus"
 
 
-class StationAliasRootFixTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        source = (ROOT / 'app.py').read_text(encoding='utf-8')
-        tree = ast.parse(source)
-        wanted_assigns = {
-            'STATION_DEPARTMENTS', 'STATION_NAMES', 'STATION_CODES',
-            'FACTORY_STATION_ALIAS_RULES',
-        }
-        wanted_defs = {
-            'resolve_factory_station_aliases', 'detect_station_context',
-            '_classify_factory_station_alias_zh_id',
-            'build_translation_semantic_contract', 'semantic_contract_requires_llm',
-            'build_translation_semantic_contract_prompt',
-            'translation_satisfies_semantic_contract',
-            '_repair_factory_station_canonical_name',
-        }
-        nodes = []
-        for node in tree.body:
-            if isinstance(node, ast.Assign):
-                names = {t.id for t in node.targets if isinstance(t, ast.Name)}
-                if names & wanted_assigns:
-                    nodes.append(node)
-            elif isinstance(node, ast.FunctionDef) and node.name in wanted_defs:
-                nodes.append(node)
-        module = ast.Module(body=nodes, type_ignores=[])
-        ast.fix_missing_locations(module)
-        ns = {
-            're': re,
-            'factory_station_catalog_module': factory_station_catalog,
-            '_SEMANTIC_CONTRACT_VERSION': 'test',
-            '_classify_qing_sense_zh_id': lambda text: None,
-        }
-        exec(compile(module, str(ROOT / 'app.py'), 'exec'), ns)
-        cls.ns = ns
-
-    def test_shorthand_is_normalized_to_official_station(self):
-        fn = self.ns['resolve_factory_station_aliases']
-        text, matches = fn('異型那站可以支援裝箱')
-        self.assertEqual(text, '異型包裝站可以支援裝箱')
-        self.assertEqual(matches[0]['canonical_id'], 'Stasiun packing barang bentuk khusus')
-
-    def test_product_and_equipment_terms_are_not_misclassified(self):
-        fn = self.ns['resolve_factory_station_aliases']
-        for source in ('異型棒不擋', '異型矯直機異常', '異型拋光機停機'):
-            with self.subTest(source=source):
-                text, matches = fn(source)
-                self.assertEqual(text, source)
-                self.assertEqual(matches, [])
-
-    def test_station_context_injects_official_name_without_fake_station_number(self):
-        hint = self.ns['detect_station_context']('異型那站可以支援裝箱')
-        self.assertIn('異型包裝站', hint)
-        self.assertIn('Stasiun packing barang bentuk khusus', hint)
-        self.assertNotIn('站號 None', hint)
-
-    def test_semantic_contract_blocks_stale_or_generic_station_translation(self):
-        build = self.ns['build_translation_semantic_contract']
-        validate = self.ns['translation_satisfies_semantic_contract']
-        contract = build('異型包裝站可以支援裝箱', 'zh', 'id')
-        self.assertTrue(contract['has_risk'])
-        self.assertTrue(contract['requires_llm'])
-        self.assertFalse(contract['tm_bypass_allowed'])
-        self.assertFalse(contract['nmt_allowed'])
-        ok, _ = validate(contract, 'Stasiun barang khusus bisa bantu packing.')
-        self.assertFalse(ok)
-        ok, _ = validate(contract, 'Stasiun packing barang bentuk khusus bisa bantu packing.')
-        self.assertTrue(ok)
-
-    def test_prompt_contains_exact_official_station_name(self):
-        build = self.ns['build_translation_semantic_contract']
-        prompt = self.ns['build_translation_semantic_contract_prompt'](
-            build('異型那站可以支援裝箱', 'zh', 'id')
-        )
-        self.assertIn('Stasiun packing barang bentuk khusus', prompt)
-        self.assertIn('異型棒 means batang profil khusus', prompt)
-
-    def test_last_safety_net_only_replaces_station_name_fragment(self):
-        repair = self.ns['_repair_factory_station_canonical_name']
-        bad = 'Stasiun barang khusus bisa bantu kasih barang untuk dikemas.'
-        fixed = repair(bad, 'stasiun packing barang bentuk khusus')
-        self.assertEqual(
-            fixed,
-            'stasiun packing barang bentuk khusus bisa bantu kasih barang untuk dikemas.'
-        )
-
-    def test_external_glossary_contains_persistent_factory_terms(self):
-        glossary = json.loads((ROOT / 'glossary_data.json').read_text(encoding='utf-8'))
-        expected = {
-            '異型包裝站': 'Stasiun packing barang bentuk khusus',
-            '前站': 'stasiun sebelumnya',
-            '料源不足': 'pasokan material tidak cukup',
-            '木箱': 'peti kayu',
-            '裝箱': 'memasukkan material ke dalam peti kayu',
-            '支援裝箱': 'membantu proses pengemasan ke dalam peti kayu',
-            '木箱包': 'pengemasan dengan peti kayu',
-        }
-        for source, target in expected.items():
-            with self.subTest(source=source):
-                self.assertEqual(glossary[source]['idn'], target)
+@pytest.mark.parametrize("short", ["異型站", "異型那站", "異型這一站", "異型包裝站", "异型那站"])
+def test_wording_that_names_the_station_is_given_to_the_model_as_a_term(short):
+    assert [row["original"] for row in stations.station_aliases(short + "可以支援裝箱")] == [short]
+    terms = translation_brief.terms_block(short + "可以支援裝箱", "zh", "id", app.GLOSSARY_LOOKUP)
+    assert short == "異型包裝站" or f"{short} = {OFFICIAL}" in terms
 
 
-if __name__ == '__main__':
-    unittest.main()
+@pytest.mark.parametrize("source", [
+    "異型那邊今天可能還會大量出",      # owner, 2026-11-09: that line still turns out steel
+    "異型那邊缺料，先做圓棒",
+    "異型幫忙先包，晚上要出貨",        # the bars, not the people of the station
+    "異型棒不擋", "異型矯直機異常", "異型拋光機停機", "異型區放不下了",
+])
+def test_the_profile_bar_line_is_not_turned_into_the_packing_station(source):
+    assert stations.station_aliases(source) == []
+    contract = app.build_translation_semantic_contract(source, "zh", "id")
+    assert not any(risk.get("sense") == "factory_station_canonical_name" for risk in contract["risks"])
+
+
+def test_a_correct_sentence_about_the_line_is_not_rewritten():
+    source = "異型那邊缺料，先做圓棒"
+    contract = app.build_translation_semantic_contract(source, "zh", "id")
+    for good in ("Bagian barang khusus kekurangan material, kerjakan batang bulat dulu.",
+                 "Bagian batang profil khusus kekurangan material, kerjakan batang bulat dulu."):
+        assert app.enforce_translation_semantic_contract(contract, source, good) == good
+
+
+def test_semantic_contract_blocks_stale_or_generic_station_translation():
+    contract = app.build_translation_semantic_contract("異型那站可以支援裝箱", "zh", "id")
+    assert contract["has_risk"] and contract["requires_llm"]
+    assert not contract["tm_bypass_allowed"] and not contract["nmt_allowed"]
+    assert not app.translation_satisfies_semantic_contract(contract, "Stasiun barang khusus bisa bantu packing.")[0]
+    assert app.translation_satisfies_semantic_contract(contract, OFFICIAL + " bisa membantu pengemasan ke dalam peti kayu.")[0]
+
+
+def test_last_safety_net_only_replaces_the_station_name_fragment():
+    assert app._repair_factory_station_canonical_name(
+        "Stasiun barang khusus bisa bantu kasih barang untuk dikemas.", "stasiun packing barang bentuk khusus",
+    ) == "stasiun packing barang bentuk khusus bisa bantu kasih barang untuk dikemas."
+
+
+def test_external_glossary_contains_persistent_factory_terms():
+    glossary = json.loads((ROOT / "glossary_data.json").read_text(encoding="utf-8"))
+    for source, target in {
+        "異型包裝站": OFFICIAL, "前站": "stasiun sebelumnya", "料源不足": "pasokan material tidak cukup",
+        "木箱": "peti kayu", "裝箱": "memasukkan material ke dalam peti kayu",
+        "支援裝箱": "membantu proses pengemasan ke dalam peti kayu", "木箱包": "pengemasan dengan peti kayu",
+    }.items():
+        assert glossary[source]["idn"] == target

@@ -57,31 +57,24 @@ class ShiftHandoverReportingRootFixTests(unittest.TestCase):
             audit.validate_translation(self.frame, VERIFIED_TRANSLATION),
             (True, []),
         )
-        self.assertEqual(audit.deterministic_rebuild(self.frame), VERIFIED_TRANSLATION)
-        self.assertEqual(
-            audit.translate_source_directly(SOURCE, "zh", "id"),
-            VERIFIED_TRANSLATION,
-        )
-        self.assertEqual(
-            audit.translate_source_directly(
-                SOURCE.replace("@All", "__MENTION_0__"), "zh", "id"
-            ),
-            VERIFIED_TRANSLATION.replace("@All", "__MENTION_0__"),
-        )
+        self.assertEqual(guard.exact_verified_target(SOURCE, "zh", "id"), VERIFIED_TRANSLATION)
 
-    def test_paraphrases_use_the_current_deadline_instead_of_copying_the_example(self):
+    def test_paraphrases_are_checked_against_the_current_deadline(self):
         source = "換班時若發現所有製程問題，必須在45分鐘內報告給班長，讓班長更容易做異常處理。"
         self.assertIsNone(guard.exact_verified_target(source, "zh", "id"))
         frame = audit.build_source_frame(source, "zh", "id")
         self.assertTrue(frame["active"])
         self.assertEqual(frame["counts"]["report_deadline"], 45)
         self.assertEqual(frame["units"]["report_deadline"], "minute")
-        rebuilt = audit.deterministic_rebuild(frame)
-        self.assertIn("dalam waktu 45 menit", rebuilt)
-        self.assertNotIn("satu jam", rebuilt)
-        self.assertNotIn("lebih cepat", rebuilt)
-        self.assertEqual(audit.validate_translation(frame, rebuilt), (True, []))
-        self.assertEqual(audit.translate_source_directly(source, "zh", "id"), rebuilt)
+        good = VERIFIED_TRANSLATION.replace("@All ", "").replace("satu jam", "45 menit")
+        self.assertEqual(audit.validate_translation(frame, good), (True, []))
+        self.assertFalse(audit.validate_translation(frame, good.replace("45 menit", "satu jam"))[0])
+
+    def test_a_notice_with_anything_added_goes_to_the_model(self):
+        """The template once dropped every clause it did not know."""
+        for source in (SOURCE, SOURCE + "，I9除外", "今天先不用，" + SOURCE):
+            with self.subTest(source=source):
+                self.assertEqual(audit.translate_source_directly(source, "zh", "id"), "")
 
     def test_unrelated_reaction_or_handover_text_does_not_activate_the_frame(self):
         controls = (

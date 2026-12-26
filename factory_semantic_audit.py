@@ -24,7 +24,7 @@ import factory_terminology as terminology
 from typing import Any, Dict, Iterable, List, Mapping, Sequence, Tuple
 
 FACTORY_SEMANTIC_AUDIT_API_VERSION = 1
-FACTORY_SEMANTIC_AUDIT_BUILD_ID = "2026-12-24.1-scoped-modality"
+FACTORY_SEMANTIC_AUDIT_BUILD_ID = "2026-12-26.1-whole-turn-or-model"
 
 _MACHINE_RE = re.compile(r"(?<![A-Za-z0-9])([A-Za-z]{1,4}\s*-?\s*\d{1,4})(?![A-Za-z0-9])")
 _EXPLICIT_CRANE_ZH = ("天車", "吊車", "起重機", "行車", "crane", "derek")
@@ -293,12 +293,7 @@ def _machine_ids(source: str) -> List[str]:
 
 
 def _source_clauses(source: str) -> List[str]:
-    """Return non-empty source clauses for deterministic coverage checks.
-
-    Direct source-first rendering is allowed only when every clause belongs to
-    the same supported operational profile.  This prevents a recognized first
-    sentence from causing an unrelated trailing instruction to be dropped.
-    """
+    """Return non-empty source clauses."""
     return [
         item.strip()
         for item in re.split(r"[\r\n。！？!?；;，,]+", str(source or ""))
@@ -322,15 +317,6 @@ def _small_size_prohibition(source: str) -> str:
                      rf"|{small}(?:的?棒材|的?料)?{negative}(?:再|先|改)?{action}", clause):
             return part.strip()
     return ""
-
-
-def _unparsed_profile_clauses(source: str, patterns: Sequence[str]) -> List[str]:
-    compiled = [re.compile(pattern, re.I | re.S) for pattern in patterns]
-    return [
-        clause
-        for clause in _source_clauses(source)
-        if not any(pattern.search(_compact(clause)) for pattern in compiled)
-    ]
 
 
 def _extract_erp_actor(source: str) -> str:
@@ -359,6 +345,26 @@ def _extract_erp_actor(source: str) -> str:
     prefix = re.sub(r"(?:把|將|将)$", "", prefix).strip()
     prefix = re.sub(r"[\s,，。.!！?？:：;；()（）\[\]{}]+", " ", prefix).strip()
     return prefix if len(prefix) <= 80 else ""
+
+
+# One whole turn: [who / machine] [this record] done, or please, 發料. Any other
+# word (請勿, 還沒, 嗎, a second clause) changes what is said, so the message has
+# to fit completely or the model translates it.
+_ERP_OL_TURN_RE = re.compile(
+    r"\s*(?P<actor>[^,，。;；!！?？\n]{0,80}?)\s*"
+    r"(?:(?:這|这|該|该|此)?筆?(?:工單|工单|資料|资料|數據|数据))?\s*"
+    r"(?:(?P<ask>(?:請|请|麻煩|麻烦|幫忙|帮忙|協助|协助)+)|(?P<done>(?:已經|已经|已)?(?:成功|順利|顺利)?))\s*"
+    r"(?:發料|发料)\s*(?P<result>成功|順利|顺利|完成|完畢|完毕|好了)?了?\s*(?:OL)?\s*[。.!！~～]*\s*", re.I)
+_ERP_OL_NOT_AN_ACTOR_RE = re.compile(
+    r"[不勿別别沒没未無无嗎吗呢吧誰谁哪怎何為为是否能可會会要想先再還还在到把被讓让叫請请跟和給给的]|工單|工单|資料|资料|數據|数据")
+
+
+def _erp_ol_turn(source: str):
+    match = _ERP_OL_TURN_RE.fullmatch(str(source or ""))
+    if not match or _ERP_OL_NOT_AN_ACTOR_RE.search(match["actor"]):
+        return None
+    # A bare 「I5發料」 is neither a report nor a request yet.
+    return match if bool(match["ask"]) != bool(match["done"] or match["result"]) else None
 
 
 def _extract_erp_record_kind(source: str) -> str:
@@ -516,10 +522,7 @@ def build_source_frame(source: str, src_lang: str, tgt_lang: str) -> Dict[str, A
     if flags["erp_release_to_ol"]:
         frame["operational"]["erp_actor"] = _extract_erp_actor(src)
         frame["operational"]["erp_record_kind"] = _extract_erp_record_kind(src)
-        frame["operational"]["erp_unparsed_clauses"] = _unparsed_profile_clauses(
-            src,
-            (r"發料|发料", r"(?:資料|资料|數據|数据).{0,8}(?:OL|ol)"),
-        )
+        frame["operational"]["erp_turn"] = bool(_erp_ol_turn(src))
 
     # Attendance procedure replaced by unannounced K3 spot checks.  The source
     # says 點名 (attendance check), not an assembly/apel.
@@ -554,19 +557,9 @@ def build_source_frame(source: str, src_lang: str, tgt_lang: str) -> Dict[str, A
     flags["procedure_replacement"] = _contains_any(compact, (
         "改成", "改為", "改为", "改由", "取代", "替代", "換成", "换成",
     ))
-    if flags["night_attendance_check"] or flags["k3_department"]:
-        frame["operational"]["attendance_unparsed_clauses"] = _unparsed_profile_clauses(
-            src,
-            (
-                r"(?:夜間|夜间|晚間|晚间|夜班).{0,8}(?:點名|点名)",
-                r"(?:安衛|安卫|工安|K3|k3).{0,24}(?:抽查|稽查|查核)",
-                r"(?:抽查|稽查|查核).{0,24}(?:安衛|安卫|工安|K3|k3)",
-            ),
-        )
 
-    # Month-end leave/staffing and production-target notice.  Values and units
-    # are separate slots so the validator can reject a fluent but unsupported
-    # addition such as "3800 ton" when the source states only 3800.
+    # Month-end leave/staffing and production-target notice.  A bare target is
+    # intake tonnage (owner, 2026-10-29); any other unit would be invented.
     flags["advance_leave_notice"] = _search_any(compact, (
         r"(?:月底前|月末前).{0,18}(?:確認|确认)?.{0,8}(?:請假|请假).{0,8}(?:提前告知|提前說|提前说|先告知|先說|先说)",
         r"(?:確認|确认).{0,8}(?:請假|请假).{0,8}(?:提前告知|提前說|提前说|先告知|先說|先说)",
@@ -612,21 +605,6 @@ def build_source_frame(source: str, src_lang: str, tgt_lang: str) -> Dict[str, A
     if leave_limit_match:
         frame["counts"]["daily_leave_cap"] = _parse_small_count(leave_limit_match.group("count"))
         frame["quantity_tokens"]["daily_leave_cap"] = leave_limit_match.group(0)
-    if any(flags.get(key) for key in (
-        "advance_leave_notice", "management_staffing_count", "monthly_production_target",
-        "progress_behind_last_month", "multi_station_catchup", "daily_leave_cap",
-    )):
-        frame["operational"]["staffing_unparsed_clauses"] = _unparsed_profile_clauses(
-            src,
-            (
-                r"(?:月底前|月末前).{0,20}(?:請假|请假).{0,12}(?:告知|說|说)",
-                r"(?:上面|主管|管理層|管理层|統計|统计).{0,20}(?:人力)",
-                r"(?:本月|這個月|这个月).{0,8}(?:目標|目标)",
-                r"(?:進度|进度).{0,16}(?:上個月|上个月).{0,8}(?:落後|落后|慢)",
-                r"(?:開|开|運轉|运转|啟用|启用).{0,8}站.{0,8}(?:追量|趕量|赶量|追產量|追产量|趕進度|赶进度)",
-                r"(?:一天|每日|每天).{0,20}(?:請假|请假).{0,12}(?:不超過|不超过|不得超過|不得超过|最多|至多)",
-            ),
-        )
 
     # QIWO workwear distribution.  Counts remain in the shared quantity frame;
     # this layer binds the items, deadline, size list and post-pickup checkbox.
@@ -662,16 +640,6 @@ def build_source_frame(source: str, src_lang: str, tgt_lang: str) -> Dict[str, A
     if hat_count_match:
         frame["counts"]["hat_count"] = _parse_small_count(hat_count_match.group("count"))
         frame["quantity_tokens"]["hat_count"] = hat_count_match.group(0)
-    if flags["qiwo_workwear"] or flags["hat_item"]:
-        frame["operational"]["workwear_unparsed_clauses"] = _unparsed_profile_clauses(
-            src,
-            (
-                r"(?:下班前|收工前|離開前|离开前).{0,30}(?:奇沃|QIWO|qiwo|衣服|工作服|制服|帽子)",
-                r"(?:奇沃|QIWO|qiwo|衣服|工作服|制服).{0,20}(?:帽子|工作帽|領取|领取|領|领)",
-                r"(?:按照|依照|按).{0,20}(?:尺寸|尺碼|尺码).{0,10}(?:領取|领取|領|领|拿)",
-                r"(?:領完|领完|領取後|领取后|拿完|取完|單子|单子|名單|名单|清單|清单).{0,20}(?:打勾|勾選|勾选|打鉤|打钩)",
-            ),
-        )
 
     # Shift-handover reporting notices combine a time context, universal issue
     # scope, escalation recipient, deadline and a purpose clause.  Treating
@@ -1615,122 +1583,6 @@ def _same_clause_has_quantity_relation(
     return False
 
 
-def _format_indonesian_quantity(value: float | int | None, raw_token: str = "") -> str:
-    if value is None:
-        return ""
-    token = _compact(raw_token)
-    prefer_digits = bool(re.search(r"\d", token))
-    if isinstance(value, float) and value.is_integer():
-        value = int(value)
-    if isinstance(value, int):
-        if prefer_digits:
-            return str(value)
-        return _indonesian_number_words(value) or str(value)
-    whole = int(value)
-    fraction = round(float(value) - whole, 6)
-    if fraction == 0.5:
-        if prefer_digits and whole == 0:
-            return "0,5"
-        if whole == 0:
-            return "setengah"
-        whole_text = str(whole) if prefer_digits else (_indonesian_number_words(whole) or str(whole))
-        return whole_text + " setengah"
-    return str(value).replace(".", ",")
-
-
-def _package_rebuild(frame: Mapping[str, Any]) -> str:
-    flags = frame.get("flags") or {}
-    counts = frame.get("counts") or {}
-    raw = frame.get("quantity_tokens") or {}
-    mentions = [str(x).strip() for x in frame.get("mentions", []) or [] if str(x).strip()]
-    mention_prefix = ((" ".join(mentions)) + " ") if mentions else ""
-
-    if flags.get("package_quantity_correction"):
-        before = _format_indonesian_quantity(
-            counts.get("package_correction_from"), raw.get("package_correction_from", "")
-        )
-        after = _format_indonesian_quantity(
-            counts.get("package_correction_to"), raw.get("package_correction_to", "")
-        )
-        if before and after:
-            return f"{mention_prefix}bukan {before} bungkus, melainkan {after} bungkus."
-
-    if not (flags.get("per_person_package") and flags.get("gloves")):
-        return ""
-    package_qty = _format_indonesian_quantity(
-        counts.get("package_allocation"), raw.get("package_allocation", "")
-    )
-    if not package_qty:
-        return ""
-    sentences: List[str] = []
-    if flags.get("before_offwork") and flags.get("pickup_action"):
-        sentences.append("Sebelum pulang kerja, ingat ambil sarung tangan.")
-    elif flags.get("pickup_action"):
-        sentences.append("Ingat ambil sarung tangan.")
-
-    pair_qty = _format_indonesian_quantity(
-        counts.get("pair_allocation"), raw.get("pair_allocation", "")
-    )
-    if flags.get("package_plus_pairs") and pair_qty:
-        sentences.append(f"Setiap orang mendapat {package_qty} bungkus ditambah {pair_qty} pasang.")
-    elif flags.get("package_contains_pairs") and pair_qty:
-        sentences.append(f"Setiap orang mendapat {package_qty} bungkus yang berisi {pair_qty} pasang.")
-    else:
-        sentences.append(f"Setiap orang mendapat {package_qty} bungkus.")
-    return mention_prefix + " ".join(sentences)
-
-
-def _complete_polishing_priority_frame(frame: Mapping[str, Any]) -> bool:
-    flags = frame.get("flags") or {}
-    required = (
-        "arrival", "large_size", "bar_material", "polishing", "priority",
-        "production", "prohibited_small_size_slow_run",
-    )
-    return bool(
-        frame.get("active")
-        and frame.get("machine_ids")
-        and all(flags.get(key) for key in required)
-    )
-
-
-def _complete_shift_handover_reporting_frame(frame: Mapping[str, Any]) -> bool:
-    flags = frame.get("flags") or {}
-    return bool(
-        frame.get("active")
-        and all(flags.get(key) for key in (
-            "shift_handover",
-            "any_production_problem",
-            "report_to_shift_leader",
-            "report_deadline",
-            "abnormal_followup_purpose",
-        ))
-        and frame.get("counts", {}).get("report_deadline") is not None
-        and frame.get("units", {}).get("report_deadline") in ("hour", "minute")
-    )
-
-
-def _shift_handover_reporting_rebuild(frame: Mapping[str, Any]) -> str:
-    if not _complete_shift_handover_reporting_frame(frame):
-        return ""
-    counts = frame.get("counts") or {}
-    units = frame.get("units") or {}
-    raw = frame.get("quantity_tokens") or {}
-    quantity = _format_indonesian_quantity(
-        counts.get("report_deadline"), raw.get("report_deadline", "")
-    )
-    target_unit = "jam" if units.get("report_deadline") == "hour" else "menit"
-    if not quantity:
-        return ""
-    mentions = [str(x).strip() for x in frame.get("mentions", []) or [] if str(x).strip()]
-    prefix = ((" ".join(mentions)) + " ") if mentions else ""
-    return (
-        prefix
-        + "Jika menemukan masalah produksi apa pun saat pergantian shift, masalah tersebut harus "
-        + f"dilaporkan kepada kepala regu dalam waktu {quantity} {target_unit} agar kepala regu "
-        + "dapat menindaklanjuti kondisi abnormal dengan lebih baik."
-    )
-
-
 def _complete_erp_ol_frame(frame: Mapping[str, Any]) -> bool:
     flags = frame.get("flags") or {}
     operational = frame.get("operational") or {}
@@ -1742,7 +1594,7 @@ def _complete_erp_ol_frame(frame: Mapping[str, Any]) -> bool:
             or flags.get("erp_ol_completed")
             or flags.get("erp_ol_request")
         )
-        and not operational.get("erp_unparsed_clauses")
+        and operational.get("erp_turn")
     )
 
 
@@ -1767,189 +1619,8 @@ def _erp_ol_rebuild(frame: Mapping[str, Any]) -> str:
             return prefix + f"sudah mengubah {record} menjadi OL."
         return record[:1].upper() + record[1:] + " sudah diubah menjadi OL."
     if flags.get("erp_ol_request"):
-        return prefix + f"tolong ubah {record} menjadi OL."
+        return (prefix + "tolong" if prefix else "Tolong") + f" ubah {record} menjadi OL."
     return ""
-
-
-def _complete_attendance_replacement_frame(frame: Mapping[str, Any]) -> bool:
-    flags = frame.get("flags") or {}
-    operational = frame.get("operational") or {}
-    return bool(
-        frame.get("active")
-        and all(flags.get(key) for key in (
-            "next_week_start",
-            "night_attendance_check",
-            "attendance_check_abolished",
-            "procedure_replacement",
-            "k3_department",
-            "unscheduled_check",
-            "factory_spot_check",
-        ))
-        and not operational.get("attendance_unparsed_clauses")
-    )
-
-
-def _attendance_replacement_rebuild(frame: Mapping[str, Any]) -> str:
-    if not _complete_attendance_replacement_frame(frame):
-        return ""
-    return (
-        "Mulai minggu depan, pengecekan kehadiran malam ditiadakan. "
-        "Sebagai gantinya, bagian K3 akan melakukan pemeriksaan acak di pabrik "
-        "tanpa jadwal tetap."
-    )
-
-
-def _complete_staffing_target_frame(frame: Mapping[str, Any]) -> bool:
-    flags = frame.get("flags") or {}
-    counts = frame.get("counts") or {}
-    operational = frame.get("operational") or {}
-    return bool(
-        frame.get("active")
-        and all(flags.get(key) for key in (
-            "advance_leave_notice",
-            "management_staffing_count",
-            "monthly_production_target",
-            "progress_behind_last_month",
-            "multi_station_catchup",
-            "daily_leave_cap",
-        ))
-        and counts.get("monthly_production_target") is not None
-        and counts.get("operating_station_count") is not None
-        and counts.get("daily_leave_cap") is not None
-        and not operational.get("staffing_unparsed_clauses")
-    )
-
-
-def _staffing_target_rebuild(frame: Mapping[str, Any]) -> str:
-    if not _complete_staffing_target_frame(frame):
-        return ""
-    counts = frame.get("counts") or {}
-    units = frame.get("units") or {}
-    raw = frame.get("quantity_tokens") or {}
-    target = _format_indonesian_quantity(
-        counts.get("monthly_production_target"), raw.get("monthly_production_target", "")
-    )
-    stations = _format_indonesian_quantity(
-        counts.get("operating_station_count"), raw.get("operating_station_count", "")
-    )
-    leave_cap = _format_indonesian_quantity(
-        counts.get("daily_leave_cap"), raw.get("daily_leave_cap", "")
-    )
-    if not (target and stations and leave_cap):
-        return ""
-    unit_map = {
-        "噸": " ton", "吨": " ton", "公噸": " ton",
-        "公斤": " kg", "kg": " kg",
-    }
-    target += unit_map.get(str(units.get("monthly_production_target") or ""), "")
-    packing = any(r.get("kind") == "packing_station_operation"
-                  and r.get("count") == counts.get("operating_station_count")
-                  for r in frame.get("workflow_relations", []))
-    station_term = "stasiun packing" if packing else "stasiun"
-    return (
-        "Bagi yang sudah memastikan akan mengambil cuti sebelum akhir bulan, mohon beri tahu lebih awal. "
-        "Pihak manajemen perlu menghitung tenaga kerja produksi untuk akhir bulan. "
-        f"Target bulan ini adalah {target}. Saat ini progresnya lebih tertinggal dibandingkan bulan lalu. "
-        f"Hingga akhir bulan, kemungkinan {stations} {station_term} akan terus dioperasikan untuk mengejar target. "
-        f"Mohon usahakan agar jumlah karyawan yang mengambil cuti tidak lebih dari {leave_cap} orang per hari."
-    )
-
-
-def _complete_qiwo_workwear_frame(frame: Mapping[str, Any]) -> bool:
-    flags = frame.get("flags") or {}
-    counts = frame.get("counts") or {}
-    operational = frame.get("operational") or {}
-    return bool(
-        frame.get("active")
-        and all(flags.get(key) for key in (
-            "qiwo_workwear",
-            "hat_item",
-            "workwear_pickup",
-            "before_offwork",
-            "pickup_by_listed_size",
-            "checkbox_after_pickup",
-        ))
-        and counts.get("workwear_count") is not None
-        and counts.get("hat_count") is not None
-        and not operational.get("workwear_unparsed_clauses")
-    )
-
-
-def _qiwo_workwear_rebuild(frame: Mapping[str, Any]) -> str:
-    if not _complete_qiwo_workwear_frame(frame):
-        return ""
-    counts = frame.get("counts") or {}
-    mentions = [str(x).strip() for x in frame.get("mentions", []) or [] if str(x).strip()]
-    prefix = ((" ".join(mentions)) + " ") if mentions else ""
-    return (
-        prefix
-        + f"Sebelum pulang kerja, silakan ambil pakaian QIWO ({counts['workwear_count']} potong) "
-        + f"dan topi ({counts['hat_count']} buah). "
-        + "Mohon ambil sesuai ukuran yang tercantum pada daftar. "
-        + "Setelah selesai mengambil, wajib beri tanda centang pada daftar."
-    )
-
-
-def deterministic_rebuild(frame: Mapping[str, Any]) -> str:
-    """Build a safe Indonesian fallback from source-proven semantic slots.
-
-    Rebuilds are compositional and restricted to frames whose decisive slots are
-    complete.  No exact source sentence is stored.  Supported frames currently
-    include shift-handover reporting, PPE/package allocation,
-    package-quantity correction, and the complete polishing/large-bar scheduling
-    instruction.
-    """
-    for rebuild in (
-        _erp_ol_rebuild,
-        _attendance_replacement_rebuild,
-        _staffing_target_rebuild,
-        _qiwo_workwear_rebuild,
-        _shift_handover_reporting_rebuild,
-    ):
-        rebuilt = rebuild(frame)
-        if rebuilt:
-            ok, _issues = validate_translation(frame, rebuilt)
-            if ok:
-                return rebuilt
-    package_rebuilt = _package_rebuild(frame)
-    if package_rebuilt:
-        ok, _issues = validate_translation(frame, package_rebuilt)
-        if ok:
-            return package_rebuilt
-    if not _complete_polishing_priority_frame(frame):
-        return ""
-    flags = frame.get("flags") or {}
-    machine_ids = [str(x).strip() for x in frame.get("machine_ids", []) or [] if str(x).strip()]
-    if not machine_ids:
-        return ""
-    machines = machine_ids[0] if len(machine_ids) == 1 else ", ".join(machine_ids[:-1]) + " dan " + machine_ids[-1]
-
-    arrival = "akan tiba"
-    if flags.get("bulk"):
-        arrival += " dalam jumlah besar"
-    if flags.get("concentrated"):
-        arrival += " dalam waktu yang berdekatan"
-    first = "Batang berukuran besar untuk mesin polishing " + arrival + "."
-    if flags.get("deadline_month_end"):
-        first = "Sebelum akhir bulan, " + first[0].lower() + first[1:]
-
-    priority_object = "produksi batang berukuran besar"
-    if flags.get("current_month_scope"):
-        priority_object += " yang dijadwalkan untuk bulan ini"
-    second = f"{machines} harus mendahulukan {priority_object}."
-
-    if flags.get("explicit_crane"):
-        load_action = "mengangkat batang berukuran kecil dengan crane dan memasukkannya ke mesin"
-    else:
-        load_action = "mengangkat dan memasukkan batang berukuran kecil ke mesin"
-    if flags.get("explicit_speed"):
-        slow_action = "menjalankan mesin pada kecepatan rendah"
-    else:
-        slow_action = "menjalankan produksinya secara lambat"
-    third = f"Jangan {load_action} lalu {slow_action}."
-    rebuilt = " ".join((first, second, third))
-    ok, _issues = validate_translation(frame, rebuilt)
-    return rebuilt if ok else ""
 
 
 def validate_translation(frame: Mapping[str, Any], translation: str) -> Tuple[bool, List[str]]:
@@ -2122,7 +1793,7 @@ def validate_translation(frame: Mapping[str, Any], translation: str) -> Tuple[bo
                 if any(
                     re.search(
                         r"(?<![a-z0-9])" + re.escape(term)
-                        + r"\s*(?:ton|kg|kilogram|buah|potong|unit)(?![a-z])",
+                        + r"\s*(?:kg|kilogram|buah|potong|unit)(?![a-z])",
                         clause,
                         flags=re.I,
                     )
@@ -2647,30 +2318,18 @@ def validate_translation(frame: Mapping[str, Any], translation: str) -> Tuple[bo
 
 
 def translate_source_directly(source: str, src_lang: str, tgt_lang: str) -> str:
-    """Translate only source-complete operational profiles before providers.
+    """Translate one whole ERP 發料 turn without a provider.
 
-    Every supported profile has an explicit completeness predicate and a
-    clause-coverage check.  A recognized clause therefore cannot cause an
-    unrelated trailing sentence to disappear.  Partial profiles still provide
-    claims to the ordinary provider and validators but never use this shortcut.
+    Announcements used to be rebuilt here from keywords. A clause that merely
+    contained a known phrase counted as understood, so an added condition, a
+    second request or a question was dropped. They now go to the model with the
+    same claims as notes; approved originals are still answered from memory.
     """
     frame = build_source_frame(source, src_lang, tgt_lang)
-    profiles = (
-        (_complete_erp_ol_frame, _erp_ol_rebuild),
-        (_complete_attendance_replacement_frame, _attendance_replacement_rebuild),
-        (_complete_staffing_target_frame, _staffing_target_rebuild),
-        (_complete_qiwo_workwear_frame, _qiwo_workwear_rebuild),
-        (_complete_shift_handover_reporting_frame, _shift_handover_reporting_rebuild),
-    )
-    for complete, rebuild in profiles:
-        if not complete(frame):
-            continue
-        translated = rebuild(frame)
-        if not translated:
-            return ""
-        ok, _issues = validate_translation(frame, translated)
-        return translated if ok else ""
-    return ""
+    if not _complete_erp_ol_frame(frame):
+        return ""
+    translated = _erp_ol_rebuild(frame)
+    return translated if translated and validate_translation(frame, translated)[0] else ""
 
 
 def structured_review_schema() -> Dict[str, Any]:
