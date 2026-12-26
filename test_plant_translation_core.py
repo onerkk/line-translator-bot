@@ -14,7 +14,6 @@ import pytest
 import app
 import plant_handbook
 import translation_brief
-import translation_routing
 
 ROOT = Path(__file__).resolve().parent
 GLOSSARY = app.GLOSSARY_LOOKUP
@@ -98,33 +97,21 @@ def test_names_are_shown_as_what_they_are_and_restored_exactly():
     assert shown == "[Customer1]的料先給[Person1]" and translation_brief.hide_tokens(shown, tokens) == envelope.masked
 
 
-# -- difficulty ------------------------------------------------------------
-@pytest.mark.parametrize("text,src,level", [
-    ("收到", "zh", translation_routing.SIMPLE), ("siap pak", "id", translation_routing.SIMPLE),
-    ("機台保養完成", "zh", translation_routing.ORDINARY),
-])
-def test_easy_messages_stay_on_the_fast_model(text, src, level):
-    assert translation_routing.assess(text, src).level <= level
-    assert app.pick_model(text) == app.model_default
-
-
-@pytest.mark.parametrize("text", ["除非客戶同意，不然不能出", "不是叫你停機，是叫你放慢", "這把先放，不然等等入不進去就被唸了"])
-def test_short_but_tricky_messages_get_the_factory_model(text, monkeypatch):
-    app._tl.semantic_contract = None
+# -- which model -----------------------------------------------------------
+@pytest.mark.parametrize("text", ["收到", "siap pak", "機台保養完成", "除非客戶同意，不然不能出", "Besok saya masuk pagi"])
+def test_every_message_gets_the_factory_model(text, monkeypatch):
+    """Rules could not tell which sentences the cheapest model gets wrong, so none are sorted out."""
     monkeypatch.delenv("TRANSLATION_RISK_TO_QUALITY", raising=False)
-    assert translation_routing.assess(text, "zh").level == translation_routing.HARD
-    assert app.pick_model(text) == app._translation_factory_model()
+    app._tl.__dict__.pop("force_model", None)
+    assert app.pick_model(text) == app._translation_factory_model() == "gpt-6.1-terra"
     monkeypatch.setenv("TRANSLATION_RISK_TO_QUALITY", "0")
-    assert app.pick_model(text) == app.model_default   # The owner's one switch back to the cheapest setting.
+    assert app.pick_model(text) == app.model_default == "gpt-6-luna"    # The owner's one switch to the cheapest setup.
 
 
-def test_routing_costs_no_noticeable_time():
-    import time
-    text = "這把先放，不然等等入不進去就被唸了，之後再補秤，順便把標籤換掉" * 3
-    start = time.perf_counter()
-    for _ in range(500):
-        translation_routing.assess(text, "zh")
-    assert (time.perf_counter() - start) / 500 < 0.002
+def test_long_notices_keep_the_notice_model(monkeypatch):
+    monkeypatch.setattr(app, "model_threshold", 150)
+    app._tl.__dict__.pop("force_model", None)
+    assert app.pick_model("明天全廠歲修，請各班先把資料存檔。" * 12) == "gpt-6.2-sol"
 
 
 # -- repairs need their cause ----------------------------------------------
@@ -210,7 +197,7 @@ def test_health_reports_which_handbook_is_live():
     with app.app.test_request_context("/health"):
         report = app.health()      # The route itself; a client would also start the background workers.
     assert report["plant_handbook"] == {"build": plant_handbook.HANDBOOK_BUILD_ID, "fingerprint": plant_handbook.fingerprint(GLOSSARY)}
-    assert report["version"].startswith("v3.60.1") and report["card_design_build"]
+    assert report["version"].startswith("v3.61.0") and report["card_design_build"]
 
 
 def test_exam_is_large_balanced_and_uses_invented_names_only():

@@ -1,6 +1,6 @@
 {
- "version": "2026-12-26.2",
- "about": "Everyday messages written for testing. No sentence rule, glossary row or correction may be added from this file; it measures what the system does with messages it has never seen. Names are invented. References follow the owner's rules: no crane unless the Chinese names it, and address words (pak, bos, mas) are left out.",
+ "version": "2026-12-26.3",
+ "about": "Everyday messages written for testing. No sentence rule, glossary row or correction may be added from this file; it measures what the system does with messages it has never seen. Names are invented. References follow the owner's rules: no crane unless the Chinese names it, and address words (pak, bos, mas) are left out. An item that has guided a fix is retired and replaced by a new sentence of the same kind (x023, x034, x046, x057 on 2026-12-26).",
  "items": [
   {
    "id": "x001",
@@ -157,13 +157,6 @@
    "reference": "Jangan buang kotak makan di wastafel lagi, pipanya sampai tersumbat."
   },
   {
-   "id": "x023",
-   "src": "zh",
-   "tgt": "id",
-   "source": "這批料鋼種打錯了，工單寫304，驗出來是316",
-   "reference": "Grade baja material ini salah. Di work order tertulis 304, hasil pemeriksaannya 316."
-  },
-  {
    "id": "x024",
    "src": "zh",
    "tgt": "id",
@@ -232,13 +225,6 @@
    "tgt": "id",
    "source": "木箱釘子突出來了，會刮到人，先敲平",
    "reference": "Paku di peti kayunya menonjol dan bisa melukai orang, pukul rata dulu."
-  },
-  {
-   "id": "x034",
-   "src": "zh",
-   "tgt": "id",
-   "source": "這箱標籤貼錯客戶，撕掉重貼",
-   "reference": "Label di peti ini salah pelanggan, lepas dan tempel ulang."
   },
   {
    "id": "x035",
@@ -318,13 +304,6 @@
    "reference": "Kalau mesin masih berputar jangan membersihkan serpihan besi, matikan mesin dulu."
   },
   {
-   "id": "x046",
-   "src": "zh",
-   "tgt": "id",
-   "source": "這個月沒有事故，獎金會發",
-   "reference": "Bulan ini tidak ada kecelakaan, bonusnya akan dibagikan."
-  },
-  {
    "id": "x047",
    "src": "zh",
    "tgt": "id",
@@ -393,13 +372,6 @@
    "tgt": "id",
    "source": "這個先借我，用完還你",
    "reference": "Pinjam ini dulu ya, nanti saya kembalikan setelah selesai dipakai."
-  },
-  {
-   "id": "x057",
-   "src": "zh",
-   "tgt": "id",
-   "source": "你那邊還有手套嗎？給我兩雙",
-   "reference": "Di tempatmu masih ada sarung tangan? Minta dua pasang."
   },
   {
    "id": "x058",
@@ -1345,6 +1317,286 @@
    "tgt": "zh",
    "source": "Datanya masih nyangkut di 453, belum bisa saya kemas",
    "reference": "資料還卡在 453，我還不能包。"
+  },
+  {
+   "id": "x193",
+   "src": "zh",
+   "tgt": "id",
+   "source": "這捆的材質打錯，幫我改成 303",
+   "reference": "Grade bundel ini salah diinput, tolong ubah jadi 303."
+  },
+  {
+   "id": "x194",
+   "src": "zh",
+   "tgt": "id",
+   "source": "這張單子寄錯公司了，追回來重寄",
+   "reference": "Dokumen ini salah kirim ke perusahaan lain, tolong diambil kembali lalu dikirim ulang."
+  },
+  {
+   "id": "x195",
+   "src": "zh",
+   "tgt": "id",
+   "source": "上週都沒有人遲到，餐券照發",
+   "reference": "Minggu lalu tidak ada yang terlambat, jadi kupon makan tetap dibagikan."
+  },
+  {
+   "id": "x196",
+   "src": "zh",
+   "tgt": "id",
+   "source": "口罩還有嗎？拿三包過來",
+   "reference": "Masih ada masker? Tolong bawa tiga bungkus ke sini."
+  },
+  {
+   "id": "x197",
+   "src": "zh",
+   "tgt": "id",
+   "source": "休息室可以放音樂嗎",
+   "reference": "Boleh putar musik di ruang istirahat?"
+  },
+  {
+   "id": "x198",
+   "src": "zh",
+   "tgt": "id",
+   "source": "他們兩個昨天差點打架",
+   "reference": "Kemarin mereka berdua hampir berkelahi."
+  },
+  {
+   "id": "x199",
+   "src": "zh",
+   "tgt": "id",
+   "source": "密碼忘記了，誰幫我重設一下",
+   "reference": "Saya lupa kata sandinya, siapa yang bisa bantu reset?"
+  },
+  {
+   "id": "x200",
+   "src": "zh",
+   "tgt": "id",
+   "source": "我只是開玩笑的，不要生氣",
+   "reference": "Saya cuma bercanda, jangan marah."
+  },
+  {
+   "id": "x201",
+   "src": "zh",
+   "tgt": "id",
+   "source": "冷氣開太強了，溫度調高一點",
+   "reference": "AC-nya terlalu dingin, naikkan suhunya sedikit."
+  },
+  {
+   "id": "x202",
+   "src": "zh",
+   "tgt": "id",
+   "source": "他發燒，在醫院吊點滴",
+   "reference": "Dia demam, sedang diinfus di rumah sakit."
+  },
+  {
+   "id": "x203",
+   "src": "zh",
+   "tgt": "id",
+   "source": "過年要回印尼的先登記",
+   "reference": "Yang mau pulang ke Indonesia saat Imlek, daftar dulu."
+  },
+  {
+   "id": "x204",
+   "src": "zh",
+   "tgt": "id",
+   "source": "他騎車出車禍，要請一個禮拜",
+   "reference": "Dia kecelakaan motor dan izin satu minggu."
+  },
+  {
+   "id": "x205",
+   "src": "zh",
+   "tgt": "id",
+   "source": "這個月宿舍的電費帳單來了",
+   "reference": "Tagihan listrik asrama bulan ini sudah datang."
+  },
+  {
+   "id": "x206",
+   "src": "zh",
+   "tgt": "id",
+   "source": "我把便當放你桌上了",
+   "reference": "Nasi kotaknya sudah saya taruh di mejamu."
+  },
+  {
+   "id": "x207",
+   "src": "zh",
+   "tgt": "id",
+   "source": "入口旁邊不要停機車",
+   "reference": "Jangan parkir motor di dekat pintu masuk."
+  },
+  {
+   "id": "x208",
+   "src": "zh",
+   "tgt": "id",
+   "source": "這批料的尺寸量錯了，重量一次",
+   "reference": "Ukuran material batch ini salah ukur, tolong ukur sekali lagi."
+  },
+  {
+   "id": "x209",
+   "src": "zh",
+   "tgt": "id",
+   "source": "他昨天被機台夾到手指，今天去看醫生",
+   "reference": "Kemarin jarinya terjepit mesin, hari ini dia pergi ke dokter."
+  },
+  {
+   "id": "x210",
+   "src": "zh",
+   "tgt": "id",
+   "source": "東西不要亂放在走道，會絆倒",
+   "reference": "Jangan taruh barang sembarangan di lorong, nanti orang bisa tersandung."
+  },
+  {
+   "id": "x211",
+   "src": "id",
+   "tgt": "zh",
+   "source": "Tadi saya telepon tidak diangkat",
+   "reference": "我剛剛打電話沒有人接。"
+  },
+  {
+   "id": "x212",
+   "src": "id",
+   "tgt": "zh",
+   "source": "Istri saya masuk rumah sakit, besok saya izin",
+   "reference": "我太太住院了，我明天請假。"
+  },
+  {
+   "id": "x213",
+   "src": "id",
+   "tgt": "zh",
+   "source": "Si Budi sudah keluar kerja minggu lalu",
+   "reference": "Budi 上禮拜已經離職了。"
+  },
+  {
+   "id": "x214",
+   "src": "id",
+   "tgt": "zh",
+   "source": "Hari Minggu mau jalan-jalan ke mana?",
+   "reference": "星期天要去哪裡玩？"
+  },
+  {
+   "id": "x215",
+   "src": "id",
+   "tgt": "zh",
+   "source": "Dari tadi turun hujan, jemuran belum diangkat",
+   "reference": "從剛才就在下雨，曬的衣服還沒收。"
+  },
+  {
+   "id": "x216",
+   "src": "id",
+   "tgt": "zh",
+   "source": "Habis makan tolong cuci piring sendiri",
+   "reference": "吃完飯麻煩自己洗碗。"
+  },
+  {
+   "id": "x217",
+   "src": "id",
+   "tgt": "zh",
+   "source": "Rantai di gerbang putus, tidak bisa dikunci",
+   "reference": "大門的鏈條斷了，鎖不起來。"
+  },
+  {
+   "id": "x218",
+   "src": "id",
+   "tgt": "zh",
+   "source": "Jam dinding mati, tolong ganti baterainya",
+   "reference": "掛鐘停了，麻煩換一下電池。"
+  },
+  {
+   "id": "x219",
+   "src": "id",
+   "tgt": "zh",
+   "source": "Bulan depan gaji naik ya?",
+   "reference": "下個月會加薪嗎？"
+  },
+  {
+   "id": "x220",
+   "src": "id",
+   "tgt": "zh",
+   "source": "Barang saya ketinggalan di mobil jemputan",
+   "reference": "我的東西忘在接送的車上了。"
+  },
+  {
+   "id": "x221",
+   "src": "id",
+   "tgt": "zh",
+   "source": "Saya turun di depan gerbang saja ya",
+   "reference": "我在大門口下車就好。"
+  },
+  {
+   "id": "x222",
+   "src": "id",
+   "tgt": "zh",
+   "source": "Salah ambil helm, ini punya siapa",
+   "reference": "我拿錯安全帽了，這頂是誰的？"
+  },
+  {
+   "id": "x223",
+   "src": "id",
+   "tgt": "zh",
+   "source": "Cat di lantai masih basah, jangan diinjak",
+   "reference": "地上的油漆還沒乾，不要踩。"
+  },
+  {
+   "id": "x224",
+   "src": "id",
+   "tgt": "zh",
+   "source": "Hari ini badan saya kurang enak, boleh pulang dulu?",
+   "reference": "我今天身體不太舒服，可以先回去嗎？"
+  },
+  {
+   "id": "x225",
+   "src": "zh",
+   "tgt": "id",
+   "source": "@All 明天上午 9 點消防演練。警報響了，請大家照平常的疏散路線走到停車場集合，不要搭電梯，也不要回去拿東西。\n班長點完名、確認人數以後，再回工作崗位。明天請假的人先跟班長說。\n演練大約 30 分鐘，機台請在 8 點 50 分前停好並關閉電源。",
+   "reference": "@All Besok pukul 9 pagi ada latihan kebakaran. Kalau alarm berbunyi, semua berjalan lewat jalur evakuasi biasa dan berkumpul di tempat parkir. Jangan naik lift dan jangan kembali untuk mengambil barang.\nSetelah kepala regu mengabsen dan memastikan jumlah orang, baru kembali ke tempat kerja. Yang besok izin, beri tahu kepala regu dulu.\nLatihan sekitar 30 menit. Mesin harus sudah dihentikan dan dimatikan listriknya sebelum pukul 8.50."
+  },
+  {
+   "id": "x226",
+   "src": "zh",
+   "tgt": "id",
+   "source": "各班注意：\n1. 從下週一開始，出貨的木箱一定要貼兩張標籤，正面一張、側面一張。\n2. 標籤上的客戶名稱和重量要跟工單一樣，不一樣就先不要封箱，通知品保。\n3. 封箱後拍照傳到群組，照片要看得到標籤。\n上週有兩箱只貼一張，被客戶退回來，請大家多檢查一次。",
+   "reference": "Perhatian untuk semua shift:\n1. Mulai Senin depan, peti kayu untuk pengiriman wajib ditempeli dua label: satu di depan, satu di samping.\n2. Nama pelanggan dan berat di label harus sama dengan work order. Kalau tidak sama, jangan tutup petinya dulu, beri tahu QA.\n3. Setelah peti ditutup, foto dan kirim ke grup. Labelnya harus terlihat di foto.\nMinggu lalu ada dua peti yang hanya ditempeli satu label dan dikembalikan pelanggan. Tolong semuanya periksa sekali lagi."
+  },
+  {
+   "id": "x227",
+   "src": "zh",
+   "tgt": "id",
+   "source": "這個月的加班時數已經接近上限，除了急單以外，盡量不要再排加班。需要加班的人，前一天下午三點前要跟股長提出，沒有先提出的不算加班。如果人手真的不夠，先問隔壁班能不能支援。",
+   "reference": "Jam lembur bulan ini sudah hampir mencapai batas. Selain untuk pesanan mendesak, usahakan jangan menjadwalkan lembur lagi. Yang perlu lembur harus mengajukan ke kepala bagian paling lambat pukul 3 sore sehari sebelumnya; yang tidak mengajukan dulu tidak dihitung lembur. Kalau tenaga kerja memang tidak cukup, tanya dulu shift sebelah apakah bisa membantu."
+  },
+  {
+   "id": "x228",
+   "src": "zh",
+   "tgt": "id",
+   "source": "@All 今天下午有強颱，三點以後天車全部停用。室外的料先用帆布蓋好，帆布要綁緊。\n住宿舍的同事下班後不要外出。家裡淹水或交通中斷的，先打電話給班長，不用勉強過來。\n明天上不上班，晚上八點前會在群組公告。",
+   "reference": "@All Sore ini ada topan kuat. Setelah pukul 3 semua crane tidak boleh dipakai. Material di luar ruangan tutup dulu dengan terpal, terpalnya harus diikat kencang.\nYang tinggal di asrama jangan keluar setelah pulang kerja. Yang rumahnya kebanjiran atau jalannya terputus, telepon kepala regu dulu, tidak perlu memaksakan datang.\nBesok masuk kerja atau tidak akan diumumkan di grup sebelum pukul 8 malam."
+  },
+  {
+   "id": "x229",
+   "src": "zh",
+   "tgt": "id",
+   "source": "提醒大家，拋光機換砂帶一定要先斷電、掛上「維修中」的牌子，等輪子完全停了才可以伸手。昨天晚班有人沒斷電就換，差一點夾到手。這次沒有受傷，但是公司會列入考核，再有一次就直接停止操作資格。",
+   "reference": "Mengingatkan semuanya: saat mengganti amplas mesin polishing, listrik wajib dimatikan dulu dan dipasang tanda \"sedang diperbaiki\". Tangan baru boleh masuk setelah roda berhenti total. Kemarin di shift malam ada yang menggantinya tanpa mematikan listrik dan tangannya hampir terjepit. Kali ini tidak ada yang terluka, tetapi perusahaan akan memasukkannya ke penilaian. Kalau terjadi sekali lagi, izin mengoperasikan mesin langsung dicabut."
+  },
+  {
+   "id": "x230",
+   "src": "id",
+   "tgt": "zh",
+   "source": "Selamat pagi semua. Mulai tanggal 3 bulan depan kartu makan yang lama tidak bisa dipakai lagi. Silakan tukar kartu baru di kantor lantai 1, jam 12 sampai jam 1 siang, bawa kartu lama dan ARC. Yang shift malam boleh titip teman satu shift. Kalau kartunya hilang, bayar 100 NT.",
+   "reference": "大家早安。從下個月 3 號開始，舊的餐卡就不能用了。請在中午 12 點到下午 1 點到 1 樓辦公室換新卡，要帶舊卡和居留證。夜班的人可以請同班的朋友幫忙換。卡片遺失的話，要付 100 元（台幣）。"
+  },
+  {
+   "id": "x231",
+   "src": "id",
+   "tgt": "zh",
+   "source": "Izin lapor pak. Tadi malam jam 2 lewat 15 mesin I9 berhenti sendiri, di layar muncul error 37. Sudah saya matikan dan nyalakan lagi dua kali, tetap tidak mau jalan. Bundel yang sedang dikerjakan baru selesai 12 batang, sisanya 26 batang saya taruh di rak samping mesin. Maintenance bilang harus tunggu suku cadang, paling cepat besok sore.",
+   "reference": "跟您報告一下。昨晚凌晨 2 點 15 分 I9 機台自己停了，螢幕出現錯誤 37。我關機再開了兩次，還是不會動。正在做的那捆才完成 12 支，剩下的 26 支我放在機台旁邊的料架上。保養說要等零件，最快明天傍晚。"
+  },
+  {
+   "id": "x232",
+   "src": "id",
+   "tgt": "zh",
+   "source": "Teman-teman, besok Minggu kita bersih-bersih mess bersama mulai jam 8 pagi. Lantai 1 bagian dapur dan kamar mandi, lantai 2 bagian lorong dan jemuran. Yang masuk shift malam tidak usah ikut, istirahat saja. Selesai kerja ada makan siang bersama, iuran 50 NT per orang, kumpulkan paling lambat malam ini.",
+   "reference": "各位，明天星期日早上 8 點開始，我們一起打掃宿舍。1 樓負責廚房和浴室，2 樓負責走廊和曬衣區。上夜班的不用參加，好好休息就好。打掃完一起吃午餐，每人出 50 元（台幣），最晚今天晚上前交。"
   }
  ]
 }

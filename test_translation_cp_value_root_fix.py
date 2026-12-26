@@ -260,7 +260,7 @@ class TranslationCpValueRootFixTests(unittest.TestCase):
         self.assertIn('"TRANSLATION_CP_ROUTINE_MODEL"', source)
         self.assertIn('"TRANSLATION_CP_QUALITY_MODEL"', source)
         self.assertIn("return _cp_quality_model", source)
-        self.assertIn("return _cp_routine_model", source)
+        self.assertIn("return _translation_factory_model() if _messages_use_factory_model() else _cp_routine_model", source)
         self.assertIn("def _translation_cache_asset_fingerprint", source)
         self.assertIn("def _translation_cache_persistent_fingerprint", source)
         self.assertIn("tm_module.tm_lookup_verified_exact(", source)

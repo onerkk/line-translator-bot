@@ -36,16 +36,16 @@ ROUTINE_ID = [
 
 
 def _expect_risk_tier(source):
-    """2026-12-26 policy: a sentence that is hard to translate goes to the factory
-    model (GPT-6.1 Terra, half of Sol's price); only length ≥ model_threshold
-    selects the notice model."""
+    """2026-12-26 policy: every message goes to the factory model (GPT-6.1 Terra, half of
+    Sol's price); only a long or multi-paragraph notice selects the notice model."""
     assert app.pick_model(source) == ai_provider.DEFAULT_OPENAI_FACTORY_MODEL
 
 
 @pytest.mark.parametrize("source", ROUTINE_ID)
 def test_indonesian_prose_does_not_pay_for_fictitious_equipment_codes(source):
     app._tl.semantic_contract = app.build_translation_semantic_contract(source, "id", "zh")
-    assert app.pick_model(source) == ai_provider.DEFAULT_OPENAI_MODEL
+    _expect_risk_tier(source)
+    assert not app._translation_needs_upgrade_model(source)      # Never the notice model, by whatever route.
 
 
 @pytest.mark.parametrize("source", [

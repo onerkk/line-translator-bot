@@ -167,14 +167,12 @@ def test_older_claude_models_keep_their_existing_contract(monkeypatch):
 
 # ─── app routing ───────────────────────────────────────────────────────────
 
-def test_short_hard_message_uses_the_factory_model(monkeypatch):
+def test_messages_use_the_factory_model_and_notices_the_notice_model(monkeypatch):
     app = pytest.importorskip("app")
     monkeypatch.setattr(app, "model_threshold", 150)
-    monkeypatch.setattr(app, "_translation_needs_upgrade_model", lambda _t: True)
     app._tl.__dict__.pop("force_model", None)
-    assert app.pick_model("請記得先準備好") == ai_provider.DEFAULT_OPENAI_FACTORY_MODEL
-    monkeypatch.setattr(app, "_translation_needs_upgrade_model", lambda _t: False)
-    assert app.pick_model("今天加班") == ai_provider.DEFAULT_OPENAI_MODEL
+    for text in ("請記得先準備好", "今天加班"):
+        assert app.pick_model(text) == ai_provider.DEFAULT_OPENAI_FACTORY_MODEL
     assert app.pick_model("長公告" * 100) == ai_provider.DEFAULT_OPENAI_UPGRADE_MODEL
 
 

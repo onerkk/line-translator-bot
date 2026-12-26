@@ -145,8 +145,9 @@ def translation_request_budget(function):
             except (TypeError, ValueError):
                 return float(default)
         # Start the clock at the first API request, after cache/preparation.
-        # One translation per message (owner's rule, 2026-09-16) still holds:
-        # the second attempt exists only for a request that returned nothing.
+        # One translation per message (owner's rule, 2026-09-16) still holds. The
+        # second attempt is for a request that returned nothing, or for one
+        # question about an answer known to be unusable (translation_follow_up).
         budget = dict(
             deadline=None, attempts=0, generations=0,
             seconds=setting("TRANSLATION_TOTAL_API_SECONDS", 35, 5, 90),
@@ -375,8 +376,8 @@ ACTIVE_OPENAI_TRANSLATION_MODELS = (
     # 2026-12-26 查核 https://developers.openai.com/api/docs/pricing ：
     # gpt-6-luna $0.10/$0.50、gpt-6.1-terra $1/$5、gpt-6.2-sol $2/$10。
     # gpt-6.1-sol 已不在價目表；舊設定一律在讀取時遷移到同層現行型號。
-    "gpt-6-luna",     # 一般句：最便宜、最快
-    "gpt-6.1-terra",  # 困難句：Sol 一半價格
+    "gpt-6-luna",     # 最便宜；TRANSLATION_RISK_TO_QUALITY=0 時才用於訊息
+    "gpt-6.1-terra",  # 一般訊息：Sol 一半價格
     "gpt-6.2-sol",    # 長公告
     "gpt-4.1-mini",   # 穩定非推理相容選項
     "gpt-4.1",
@@ -389,7 +390,7 @@ ACTIVE_OPENAI_VISION_MODELS = (
     "gpt-4.1",
 )
 DEFAULT_OPENAI_MODEL = "gpt-6-luna"
-# Hard sentences (translation_routing.HARD): half of Sol's price, accepts "none".
+# Every chat message (app._messages_use_factory_model): half of Sol's price.
 DEFAULT_OPENAI_FACTORY_MODEL = "gpt-6.1-terra"
 DEFAULT_OPENAI_UPGRADE_MODEL = "gpt-6.2-sol"
 DEFAULT_OPENAI_AUX_MODEL = "gpt-6-luna"
@@ -2846,9 +2847,10 @@ def chat_complete(model, messages, max_tokens=None, max_completion_tokens=None,
                   top_logprobs=None, logit_bias=None, stop=None, **kwargs):
     """One generation per request. Quality findings are diagnostic, never a retry.
 
-    A translation may use a second route, once, when the first returned nothing
-    at all (timeout, overload, empty or refused output). Before 2026-12 such a
-    message fell straight through to a public translator without plant terms.
+    A translation gets a second request, once, in two cases: the first returned nothing
+    at all (timeout, overload, empty or refused output), which before 2026-12 fell
+    straight through to a public translator without plant terms; or the answer is known
+    to be unusable (``follow_up``, see translation_follow_up), which was sent as it was.
     """
     _ensure_initialized()
     # A comparison wants to know which model live routing asked for, and that a
@@ -2862,6 +2864,7 @@ def chat_complete(model, messages, max_tokens=None, max_completion_tokens=None,
     probe = kwargs.pop("diagnostic_probe", None)
     profile = str(kwargs.pop("latency_profile", "") or "")
     validator = kwargs.pop("response_validator", None)
+    follow_up = kwargs.pop("follow_up", None)
     kwargs.pop("translation_max_generations", None)
     kwargs.pop("translation_repair_model", None)
     privacy_literals = kwargs.pop("privacy_literals", ()) or ()
@@ -2901,7 +2904,7 @@ def chat_complete(model, messages, max_tokens=None, max_completion_tokens=None,
             seconds = min(seconds, budget["deadline"] - time.monotonic())
         return seconds
 
-    def attempt(provider, route_model, effort):
+    def attempt(provider, route_model, effort, turns=()):
         """Send one request; return (response, seconds) or raise."""
         seconds = allowed_seconds()
         if seconds <= 0:
@@ -2912,7 +2915,8 @@ def chat_complete(model, messages, max_tokens=None, max_completion_tokens=None,
         if recorder and recorder[-1]["error"] == "not sent":
             recorder.pop()
         try:
-            response = _dispatch_provider(provider, timeout=max(0.1, seconds), model=route_model, messages=messages,
+            response = _dispatch_provider(provider, timeout=max(0.1, seconds), model=route_model,
+                messages=[*messages, *turns],
                 max_tokens=max_tokens, max_completion_tokens=max_completion_tokens,
                 temperature=temperature, prompt_cache_key=prompt_cache_key,
                 reasoning_effort=effort, verbosity=verbosity, logprobs=logprobs,
@@ -2941,6 +2945,7 @@ def chat_complete(model, messages, max_tokens=None, max_completion_tokens=None,
             recorder.append({"provider": provider,
                              "model": str(delta.get("model") or getattr(response, "model", "") or route_model or ""),
                              "live_model": live_model,
+                             "request": messages[-1].get("content") if messages else "",
                              "cost_usd": float(delta.get("cost_usd") or 0.0),
                              "cache_write_usd": float(delta.get("cache_write_usd") or 0.0),
                              "prefix_write_usd": float(delta.get("prefix_write_usd") or 0.0),
@@ -2976,6 +2981,19 @@ def chat_complete(model, messages, max_tokens=None, max_completion_tokens=None,
                 error = error or exc
         if error is not None:
             raise error
+    elif follow_up is not None and budget is not None and budget["attempts"] < budget["max_attempts"]:
+        try:
+            first = _response_text(response)
+            question = follow_up.question(first)
+            if question and allowed_seconds() >= 2.0:
+                logging.getLogger("app").warning("[AIProvider] asking %s once more: %s", model, question[:200])
+                # Same conversation, same model: the handbook comes from the cache.
+                second, _seconds = attempt(provider, model, reasoning_effort, (
+                    {"role": "assistant", "content": first}, {"role": "user", "content": question}))
+                if follow_up.better(first, _response_text(second)):
+                    response = second
+        except Exception as exc:        # The first answer is there; nothing here may lose it.
+            logging.getLogger("app").warning("[AIProvider] no second answer: %s", type(exc).__name__)
     if budget is not None:
         budget["generations"] += 1
     response = _restore_provider_privacy(response, envelope, structured=bool(kwargs.get("structured_schema")))

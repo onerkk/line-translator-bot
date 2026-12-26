@@ -4,6 +4,8 @@ import json
 
 import pytest
 
+from test_translation_instruction_cost_quality import offline_transport, response  # noqa: F401
+
 import factory_knowledge
 import translation_reviews as reviews
 
@@ -62,36 +64,43 @@ def test_corrections_are_submitted_as_approved_global_rows():
     assert args[2].startswith("蘇比, sampel")
 
 
-def test_reviewed_forbidden_phrase_triggers_exactly_one_repair_generation(monkeypatch):
+# The limit of one translation per message sits in the provider layer. These two tests
+# used to replace that whole layer, so they passed while it refused every correction.
+@pytest.fixture
+def provider(offline_transport, monkeypatch):
+    import ai_provider
     import app
-    from test_translation_instruction_cost_quality import response
+    calls, answers = [], []
+    def dispatch(name, **kwargs):
+        calls.append(kwargs)
+        return response(answers[min(len(calls), len(answers)) - 1])
+    monkeypatch.setattr(ai_provider, "_dispatch_provider", dispatch)
+    def translate(text, *said):
+        calls.clear()
+        answers[:] = said
+        app._tl.__dict__.clear()
+        app._tl.tone, app._tl.group_id = "factory", "Cx"
+        return app.translate(text, "zh", "id"), len(calls)
+    translate.calls = calls
+    return translate
+
+
+def test_reviewed_forbidden_phrase_triggers_exactly_one_repair_generation(provider):
     src = "阿迪 你今天體檢沒有採集檢，明天 09:00 司機會去收罐子，請放陰涼處，謝謝"
     bad = ("阿迪, pemeriksaan kesehatan hari ini belum mengambil sampel. Besok pukul 09:00 "
            "sopir akan mengambil wadahnya, letakkan di tempat yang sejuk. Terima kasih.")
     good = ("阿迪, sampel pemeriksaan kesehatan kamu hari ini belum dikumpulkan. Besok pukul 09:00 "
             "sopir akan mengambil wadahnya, letakkan di tempat teduh. Terima kasih.")
-    calls = []
-    def create(**kw):
-        calls.append(kw)
-        return response(good if len(calls) > 1 else bad)
-    monkeypatch.setattr(app.ai.chat.completions, "create", create)
-    app._tl.__dict__.clear()
-    app._tl.tone, app._tl.group_id = "factory", "Cx"
-    out = app.translate(src, "zh", "id")
-    assert "belum dikumpulkan" in out and "belum mengambil sampel" not in out
-    assert len(calls) == 2
-    assert "<rejected_translation>\n" in calls[1]["messages"][-1]["content"]
-    # a clean first candidate never pays for the repair
-    calls.clear()
-    app._tl.__dict__.clear()
-    app._tl.tone, app._tl.group_id = "factory", "Cx"
-    monkeypatch.setattr(app.ai.chat.completions, "create", lambda **kw: (calls.append(kw) or response(good)))
-    assert "belum dikumpulkan" in app.translate(src + "。", "zh", "id") and len(calls) == 1
+    out, asked = provider(src, bad, good)
+    assert "belum dikumpulkan" in out and "belum mengambil sampel" not in out and asked == 2
+    assert provider.calls[1]["messages"][-2]["content"].startswith("阿迪, pemeriksaan")
+    assert "belum mengambil sampel" in provider.calls[1]["messages"][-1]["content"]
+    # a clean first candidate never pays for the repair (its one unknown name is known by now)
+    out, asked = provider(src + "。", good)
+    assert "belum dikumpulkan" in out and asked == 1
 
 
-def test_verified_correction_bad_wording_also_earns_the_single_repair(monkeypatch):
-    import app
-    from test_translation_instruction_cost_quality import response
+def test_verified_correction_bad_wording_also_earns_the_single_repair(provider, monkeypatch):
     import translation_casebook as casebook
     src = "黃色貼紙留在櫃子，客戶的紫色貼紙改放辦公桌旁。"
     case = {"source": "客戶的紫色貼紙先放辦公桌，黃色貼紙留在櫃子。",
@@ -102,16 +111,9 @@ def test_verified_correction_bad_wording_also_earns_the_single_repair(monkeypatc
     monkeypatch.setattr(casebook, "active_corrections_snapshot", lambda *a, **k: [dict(case)])
     bad = "Stiker ungu disimpan di lemari, stiker kuning taruh di meja kantor."
     good = "Biarkan stiker kuning di lemari, stiker ungu milik pelanggan dipindahkan ke samping meja kantor."
-    calls = []
-    def create(**kw):
-        calls.append(kw)
-        return response(good if len(calls) > 1 else bad)
-    monkeypatch.setattr(app.ai.chat.completions, "create", create)
-    app._tl.__dict__.clear()
-    app._tl.tone, app._tl.group_id = "factory", "Cx"
-    out = app.translate(src, "zh", "id")
-    assert len(calls) <= 2
-    if len(calls) == 2:
+    out, asked = provider(src, bad, good)
+    assert asked <= 2
+    if asked == 2:
         assert "kuning di lemari" in out
 
 
@@ -123,21 +125,14 @@ def test_role_canonicalization_keeps_sentence_initial_capital():
     assert out == "Tadi kepala divisi turun."
 
 
-def test_2026_10_22_intake_rule_uses_tons_and_target_not_work_order_numbers(monkeypatch):
-    import app
-    from test_translation_instruction_cost_quality import response
+def test_2026_10_22_intake_rule_uses_tons_and_target_not_work_order_numbers(provider):
     src = "圓棒跟急單幫忙注意，10/25幫忙入到170～175"
     bad = "Mohon perhatikan batang bulat dan work order mendesak. Pada 10/25 jumlah yang masuk mencapai 170～175."
     good = "Mohon perhatikan batang bulat dan work order mendesak; pada 10/25 mohon bantu catat pemasukan gudang sampai 170–175 ton."
-    calls = []
-    def create(**kw):
-        calls.append(kw); return response(good if len(calls) > 1 else bad)
-    monkeypatch.setattr(app.ai.chat.completions, "create", create)
-    app._tl.__dict__.clear(); app._tl.tone, app._tl.group_id = "factory", "Cx"
-    out = app.translate(src, "zh", "id")
-    prompt = calls[0]["messages"][-1]["content"]
+    out, asked = provider(src, bad, good)
+    prompt = provider.calls[0]["messages"][-1]["content"]
     assert "入庫噸數目標" in prompt and "工單編號" in prompt  # card says: tons, not work-order numbers
-    assert "170–175 ton" in out and len(calls) == 2
+    assert "170–175 ton" in out and asked == 2
 
 
 def test_alert_rule_needs_a_presence_cue_not_just_a_supervisor_title():
@@ -183,20 +178,13 @@ def test_removed_bundle_items_are_retracted_but_admin_rows_are_not():
     assert reviews.retract_removed(FakeAL(), bundles) == 0
 
 
-def test_confirmed_length_entry_rule_repairs_measure_wording(monkeypatch):
-    import app
-    from test_translation_instruction_cost_quality import response
+def test_confirmed_length_entry_rule_repairs_measure_wording(provider):
     src = "沒短尺的都亂打重量跟長度"
     bad = "Kalau tidak ada material pendek, panjangnya diukur asal-asalan."
     good = "Tidak ada material pendek, tapi data berat dan panjangnya diinput asal-asalan di sistem."
-    calls = []
-    def create(**kw):
-        calls.append(kw); return response(good if len(calls) > 1 else bad)
-    monkeypatch.setattr(app.ai.chat.completions, "create", create)
-    app._tl.__dict__.clear(); app._tl.tone, app._tl.group_id = "factory", "Cx"
-    out = app.translate(src, "zh", "id")
-    assert "系統輸入" in calls[0]["messages"][-1]["content"]
-    assert "diinput" in out and len(calls) == 2
+    out, asked = provider(src, bad, good)
+    assert "系統輸入" in provider.calls[0]["messages"][-1]["content"]
+    assert "diinput" in out and asked == 2
 
 
 def test_middle_shift_is_a_confirmed_hard_term():
@@ -228,19 +216,12 @@ def test_dodge_colloquial_card_covers_camera_and_traffic_senses():
         assert any(str(c.get("id", "")).endswith("dodge-camera-colloquial") for c in cards), text
 
 
-def test_dodge_rule_repairs_brief_misreading(monkeypatch):
-    import app
-    from test_translation_instruction_cost_quality import response
+def test_dodge_rule_repairs_brief_misreading(provider):
     src = "經理在看監視器，抽菸的閃一下"
     bad = "Manajer sedang memantau CCTV. Yang merokok, meski cuma sebentar, tetap terlihat."
     good = "Manajer sedang memantau CCTV. Yang merokok, menghindar dulu dari kamera."
-    calls = []
-    def create(**kw):
-        calls.append(kw); return response(good if len(calls) > 1 else bad)
-    monkeypatch.setattr(app.ai.chat.completions, "create", create)
-    app._tl.__dict__.clear(); app._tl.tone, app._tl.group_id = "factory", "Cx"
-    out = app.translate(src, "zh", "id")
-    assert "menghindar" in out and len(calls) == 2
+    out, asked = provider(src, bad, good)
+    assert "menghindar" in out and asked == 2
 
 
 def test_zhongguan_is_the_system_vendor():
@@ -272,19 +253,12 @@ def test_2026_10_29_rules_route_to_the_right_messages():
     assert any(i.endswith("remark-urgent-orders") for i in review_ids("有備註出貨急單的先包"))
 
 
-def test_remark_heading_misreading_is_repaired_once(monkeypatch):
-    import app
-    from test_translation_instruction_cost_quality import response
+def test_remark_heading_misreading_is_repaired_once(provider):
     src = "有備註急單的再麻煩先包"
     bad = "Catatan: Work order mendesak, mohon dikemas dulu."
     good = "Work order mendesak (sesuai catatan), mohon dikemas dulu."
-    calls = []
-    def create(**kw):
-        calls.append(kw); return response(good if len(calls) > 1 else bad)
-    monkeypatch.setattr(app.ai.chat.completions, "create", create)
-    app._tl.__dict__.clear(); app._tl.tone, app._tl.group_id = "factory", "Cx"
-    out = app.translate(src, "zh", "id")
-    assert out.startswith("Work order mendesak (sesuai catatan)") and len(calls) == 2
+    out, asked = provider(src, bad, good)
+    assert out.startswith("Work order mendesak (sesuai catatan)") and asked == 2
 
 
 def test_review_rule_regex_guard_is_validated():
@@ -453,23 +427,16 @@ def test_instruction_without_author_emoji_gets_no_added_emoji(monkeypatch):
     assert not any(e in out for e in ("👀", "📌", "✅", "🙂", "🙏"))
 
 
-def test_work_order_slip_rule_reaches_paraphrases_and_repairs_pasang(monkeypatch):
-    import app
+def test_work_order_slip_rule_reaches_paraphrases_and_repairs_pasang(provider):
     import factory_knowledge
-    from test_translation_instruction_cost_quality import response
     store = factory_knowledge.get_store()
     for text in ("那捆的工單沒插，幫忙補一下", "包好記得把工單插上去"):
         assert any(c["id"].endswith("insert-work-order-slip") for c in store.retrieve(text, "zh", "id", limit=6)), text
     src = "這捆工單插好再吊走"
     bad = "Pasang work order untuk bundel ini, lalu angkat dengan crane."
     good = "Selipkan kertas work order ke bundel ini, lalu angkat dengan crane."
-    calls = []
-    def create(**kw):
-        calls.append(kw); return response(good if len(calls) > 1 else bad)
-    monkeypatch.setattr(app.ai.chat.completions, "create", create)
-    app._tl.__dict__.clear(); app._tl.tone, app._tl.group_id = "factory", "Cx"
-    out = app.translate(src, "zh", "id")
-    assert out.startswith("Selipkan kertas work order") and len(calls) == 2
+    out, asked = provider(src, bad, good)
+    assert out.startswith("Selipkan kertas work order") and asked == 2
 
 
 def test_annual_leave_is_cuti_tahunan_in_both_directions():

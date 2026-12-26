@@ -250,7 +250,7 @@ _ZIP_UPDATE_LOCK = threading.Lock()
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-VERSION = "v3.60.1-rules-read-every-word-2026-12-26"
+VERSION = "v3.61.0-terra-for-every-message-2026-12-26"
 
 # v3.9.57: 啟動時偵測 gunicorn worker 數量,非 1 就警告
 # multi-worker 是群組漏顯示/設定不同步/費用偏低的根因
@@ -286,7 +286,7 @@ except Exception as _snap_e:
     logging.getLogger("app").warning("[snap] restore_all failed (continuing): %s", _snap_e)
 # v3.9.38 Phase A: Translation Memory(業界 30 年成熟技術,SQLite + fuzzy match)
 import translation_brief
-import translation_routing
+import translation_follow_up
 import plant_handbook
 import translation_memory as tm_module
 # v3.9.39 Phase B-F: 業界全面技術升級
@@ -1943,7 +1943,7 @@ translation_tone = "factory"      # global default: factory / casual / natural /
 translation_tone_custom = ""      # global custom tone text (overrides preset if non-empty)
 group_tone_settings = {}          # per-group: {gid: {"tone": str, "custom": str}}
 
-# OpenAI 文字翻譯預設：Luna 一般句、Terra 困難句、Sol 長公告（見 pick_model）。
+# OpenAI 文字翻譯：一般訊息 Terra、多段或長公告 Sol（見 pick_model）；Luna 只在最省設定時使用。
 # 所有舊設定在載入與 API 儲存時都會經 ai_provider 白名單遷移。
 model_default = ai_provider.DEFAULT_OPENAI_MODEL
 model_upgrade = ai_provider.DEFAULT_OPENAI_UPGRADE_MODEL
@@ -2742,76 +2742,33 @@ def _translation_cp_router_enabled():
     }
 
 
-_RISK_ROUTE_OVERRIDE = ContextVar("risk_route_override", default=None)
+def _messages_use_factory_model():
+    """Every ordinary message goes to the factory model (GPT-6.1 Terra), not only "hard" ones.
 
-
-def _risk_route_to_quality():
-    """Hard sentences go to the factory model (GPT-6.1 Terra) instead of Luna.
-
-    In November this was off: the only stronger model then was Sol, 20x Luna's
-    price for 3 fewer errors in 56 sentences. Terra costs half of Sol, and with
-    the 12-hour handbook cache a hard sentence reads 95% of its prompt at 0.05x.
-    TRANSLATION_RISK_TO_QUALITY=0 returns every short message to Luna.
+    Until 2026-12-26 local rules scored a sentence and sent the easy ones to Luna. Measured on 60
+    sentences (/比較 60), the score did not predict where Luna fails: at least 3 wrong of the 22 it
+    called easy (bonus「會發」became "if", 「兩雙」was left in Chinese), as often as on the others.
+    One model also needs one stored handbook, and storing it costs more than the messages do, so
+    this is not dearer than the split it replaces.
+    TRANSLATION_RISK_TO_QUALITY=0 is the owner's switch to the cheapest setup: Luna for messages.
     """
-    override = _RISK_ROUTE_OVERRIDE.get()
-    if override is not None:
-        return bool(override)
     return os.environ.get("TRANSLATION_RISK_TO_QUALITY", "1").strip().lower() in {"1", "true", "on", "yes"}
 
 
-def _known_trap_cards(text):
-    """Review rules whose trigger matches: this sentence is a kind we once got wrong."""
-    source = str(text or "")
-    if not source.strip():
-        return []
-    src, tgt = ("zh", "id") if re.search(r"[\u4e00-\u9fff]", source) else ("id", "zh")
-    try:
-        cards = _FACTORY_KNOWLEDGE_STORE.retrieve(source, src, tgt, limit=6)
-    except Exception:
-        return []
-    ids = [c.get("id") for c in cards if str(c.get("id", "")).startswith("review_")]
-    if src == "zh":
-        # ERP data release (放行／放了／先放這把) is a high-cost misreading even
-        # when no stored correction matches the wording.
-        try:
-            if (factory_message_semantics_module.build_data_release_frame(source) or {}).get("active"):
-                ids.append("frame:erp_data_release")
-        except Exception:
-            pass
-    return ids
-
-
-def _message_is_hard(text):
-    """True when the router gives this message to the factory model."""
-    context = conversation_context.current_for(text) or {}
-    return bool(
-        translation_routing.assess(
-            text, "zh" if re.search(r"[\u4e00-\u9fff]", str(text or "")) else "id",
-            context=bool(context.get("entries")),
-        ).level >= translation_routing.HARD
-        or _translation_needs_upgrade_model(text)
-        or _known_trap_cards(text)
-    )
-
-
 def live_translation_usage(days=7):
-    """Real chat sentences, from the translation log: how many a day need a model, how many are hard.
+    """How many real chat messages a day need a model, from the translation log.
 
-    Notices go to the notice model whatever is chosen for sentences, so they are
-    not counted. The counter this replaces sat inside pick_model and also counted
-    every judge call of /比較: that report said "0% hard" about its own judge.
+    Rules, memory and /比較 itself are not counted. The log lives on the server's own disk, so
+    without a persistent disk every deploy clears it and this returns None.
     """
     now = time.time()
     rows = [row for row in list(translation_log)
             if row.get("ts", 0) >= now - days * 86400
-            and re.match(r"(?:gpt|claude|gemini)-", str(row.get("model") or ""))
-            and row.get("model") != _translation_cp_tier_models()[1]]
+            and re.match(r"(?:gpt|claude|gemini)-", str(row.get("model") or ""))]
     if not rows:
         return None
     span = (now - min(row["ts"] for row in rows)) / 86400
-    return {"messages": len(rows), "days": span, "per_day": len(rows) / span if span >= 1 else None,
-            "hard_share": sum(_message_is_hard(row.get("src", "")) for row in rows) / len(rows),
-            "hard_upgraded": _risk_route_to_quality()}
+    return {"messages": len(rows), "days": span, "per_day": len(rows) / span if span >= 1 else None}
 
 
 def _translation_cp_tier_models():
@@ -2840,7 +2797,7 @@ def _translation_cp_tier_models():
 
 
 def _translation_factory_model():
-    """The model for hard sentences; an explicit environment override wins."""
+    """The model for chat messages; an explicit environment override wins."""
     return ai_provider.normalize_translation_model(
         os.environ.get("TRANSLATION_CP_FACTORY_MODEL", ai_provider.DEFAULT_OPENAI_FACTORY_MODEL),
         ai_provider.DEFAULT_OPENAI_FACTORY_MODEL,
@@ -2890,16 +2847,13 @@ def pick_model(text):
     # brittle (for example a Gemini model id sent to OpenAI after a failover).
     if _translation_cp_router_enabled():
         _cp_routine_model, _cp_quality_model = _translation_cp_tier_models()
-        # Notices use the notice model, hard sentences the factory model, the
-        # rest the fast one (translation_routing explains what makes one hard).
+        # Long notices use the notice model, every other message the factory model.
         if (
             model_threshold > 0
             and (len(text) if isinstance(text, str) else 0) >= model_threshold
         ):
             return _cp_quality_model
-        if _risk_route_to_quality() and _message_is_hard(text):
-            return _translation_factory_model()
-        return _cp_routine_model
+        return _translation_factory_model() if _messages_use_factory_model() else _cp_routine_model
     try:
         provider = ai_provider.get_active_provider()
     except Exception:
@@ -9750,13 +9704,30 @@ def _verified_cases_from_contract(contract):
     return cases
 
 
-def _maybe_repair_factory_knowledge_translation(src_text, translation, src, tgt, contract):
-    """Record semantic defects and reserve the single repair call for final audit.
+def _with_local_term_correction(source_text, answer, src, tgt):
+    """The answer as the local correction of confirmed terms will leave it (計算機 -> 電腦)."""
+    answer = tqg_module.canonicalize_source_terms(source_text, answer, src, tgt)
+    return factory_terminology_module.canonicalize_organization_translation(source_text, answer, src, tgt)
 
-    Older builds performed a generic repair here and therefore consumed the only
-    second provider call before the source-grounded quality gate could run.  The
-    final gate now performs the one structured source-claim adjudication, so this
-    stage is intentionally local-only.
+
+def _owner_rejected_wording(contract, source_text, answer):
+    """Wording in this answer that the owner has reviewed as wrong for this kind of message."""
+    found = []
+    cards = _factory_knowledge_cards_from_contract(contract)
+    if cards:
+        _ok, issues = factory_knowledge_module.validate_translation(cards, source_text, answer)
+        found = [str(issue).split(":forbidden:", 1)[1] for issue in issues if ":forbidden:" in str(issue)]
+    cases = _verified_cases_from_contract(contract)
+    if cases and not translation_casebook_module.validate_translation_cases(cases, answer)[0]:
+        found.append(translation_follow_up.WHOLE_ANSWER)
+    return found
+
+
+def _maybe_repair_factory_knowledge_translation(src_text, translation, src, tgt, contract):
+    """Record semantic defects for learning; local only.
+
+    Wording the owner has marked as wrong was already asked about while the model was
+    answering (_owner_rejected_wording); what is still wrong here is not remembered.
     """
     cards = _factory_knowledge_cards_from_contract(contract)
     verified_cases = _verified_cases_from_contract(contract)
@@ -9790,34 +9761,6 @@ def _maybe_repair_factory_knowledge_translation(src_text, translation, src, tgt,
             })
         except Exception:
             pass
-        # 2026-10-21 learning loop: a phrase the owner explicitly reviewed as
-        # wrong (translation_reviews bundle, card id "review_*") is the one case
-        # worth a second paid generation. Everything else stays advisory as
-        # before. One repair per request; the repair is kept only if it clears
-        # every card and does not introduce a new quality-gate defect.
-        # Learned signals that earn the one repair: a forbidden phrase on any
-        # knowledge card (hand-written or review bundle) or a verified
-        # correction's known-bad wording. Generic card requirements stay advisory.
-        reviewed = [i for i in issues if ":forbidden:" in str(i) or str(i).startswith("verified_correction:")]
-        if reviewed and not getattr(_tl, "review_repair_done", False):
-            _tl.review_repair_done = True
-            try:
-                repaired = translate_openai(src_text, src, tgt, repair_mode=True, bad_result=translation)
-                repaired = str(repaired or "").strip()
-                ok2, issues2 = factory_knowledge_module.validate_translation(cards, src_text, repaired) if (repaired and cards) else (bool(repaired), [] if repaired else ["empty"])
-                if ok2 and verified_cases:
-                    case_ok2, case_issues2 = translation_casebook_module.validate_translation_cases(verified_cases, repaired)
-                    ok2 = case_ok2 and not case_issues2
-                    issues2 = list(issues2) + list(case_issues2 or [])
-                if ok2 and not _delivery_validation_issues(src_text, repaired, src, tgt):
-                    _event_log_write("review_rule_repair_applied", {
-                        "src_text": (src_text or "")[:200], "issues": reviewed[:5]})
-                    _tl.factory_knowledge_issues = []
-                    return repaired
-                _event_log_write("review_rule_repair_rejected", {
-                    "src_text": (src_text or "")[:200], "issues": list(issues2)[:5]})
-            except Exception as exc:
-                logger.warning("[Reviews] repair call failed, keeping first candidate: %s", exc)
     return translation
 
 
@@ -10828,7 +10771,7 @@ def post_fix_translation(text, source):
     return result
 
 
-def translate_openai(text, src, tgt, strict_no_source_script=False, repair_mode=False, bad_result=None):
+def translate_openai(text, src, tgt):
     generated_this_call = None
     _tl.translation_alignment_issues = []
     # 函式名稱為歷史相容名稱；實際文字翻譯統一經 _AIProxy 路由到
@@ -10900,7 +10843,7 @@ def translate_openai(text, src, tgt, strict_no_source_script=False, repair_mode=
         # A long notice is returned sentence by sentence so that a missing one is
         # detected; everything else is plain text (fewer tokens, natural flow).
         _use_alignment = bool(
-            not repair_mode and _alignment_contract.get("aligned")
+            _alignment_contract.get("aligned")
             and (len(_alignment_contract["units"]) >= 5 or len(text) >= 200)
             and model_supports(_model, "structured_output"))
         # The handbook is identical for every message of a direction (cached by
@@ -10926,9 +10869,7 @@ def translate_openai(text, src, tgt, strict_no_source_script=False, repair_mode=
         _name_tokens = translation_brief.readable_tokens(_privacy_envelope, _brief_envelope)
         _msgs = translation_brief.readable_messages([
             {"role": "system", "content": sys_prompt},
-            {"role": "user", "content": translation_brief.user_message(
-                _brief, protected, draft=translation_privacy_module.mask_known_literals(bad_result, _privacy_envelope)
-                if repair_mode and bad_result else "")},
+            {"role": "user", "content": translation_brief.user_message(_brief, protected)},
         ], _name_tokens)
         logger.info("[PromptCompiler] handbook=%d brief=%d message=%d",
                     len(sys_prompt), len(_brief), len(protected))
@@ -10951,8 +10892,6 @@ def translate_openai(text, src, tgt, strict_no_source_script=False, repair_mode=
                 "auto_tone": getattr(_auto_tone_analysis, 'primary', 'neutral'),
                 "example_pairs_in_prompt": _example_count,
                 "messages_sent": _msgs,  # full messages array
-                "strict_no_source_script": strict_no_source_script,
-                "repair_mode": repair_mode,
                 "semantic_contract": getattr(_tl, 'semantic_contract', None),
                 "provider_preference": list(_provider_preference),
                 "privacy": translation_privacy_module.privacy_summary(_privacy_envelope),
@@ -10981,6 +10920,16 @@ def translate_openai(text, src, tgt, strict_no_source_script=False, repair_mode=
             getattr(_tl, 'quality_gate_critical', False)
             or tqg_module.is_quality_critical(text, src, tgt)
         )
+        # Untranslated words and wording the owner has marked as wrong are facts:
+        # the provider layer asks the same model about them once.
+        _untranslatable = [*_visible_protected_names,
+                           *(getattr(_tl, "protected_name_map", None) or {}).values()]
+        _follow_up = translation_follow_up.FollowUp(
+            _provider_source_text, src, tgt, _untranslatable, GLOSSARY_LOOKUP,
+            rejected=lambda answer: _owner_rejected_wording(_prompt_contract, text, answer),
+            read=lambda answer: _with_local_term_correction(
+                text, translation_alignment_module.decode_response(answer, _alignment_contract).text
+                if _use_alignment else answer, src, tgt))
         _kwargs = {
             "model": _model,
             "messages": _msgs,
@@ -10995,6 +10944,7 @@ def translate_openai(text, src, tgt, strict_no_source_script=False, repair_mode=
                     alignment_contract=_alignment_contract if _use_alignment else None,
                     privacy_envelope=_privacy_envelope),
                 _name_tokens, text, structured=_use_alignment),
+            "follow_up": _follow_up,
             "provider_preference": _provider_preference,
             "translation_fast_quality": _translation_effort(_model) in ("none", "minimal"),
             "translation_max_generations": 1,
@@ -11322,11 +11272,21 @@ def translate_openai(text, src, tgt, strict_no_source_script=False, repair_mode=
                 result = _raw
         else:
             result = _raw
+        _left = translation_follow_up.untranslated_words(
+            _provider_source_text, _with_local_term_correction(text, result, src, tgt), src, tgt, _untranslatable)
+        if _left:
+            # Sending it is better than nothing, but it is never remembered: a new
+            # name is fine to read, an untranslated word is not, and here they look alike.
+            _tl.cacheable = False
+            if not all(translation_follow_up.kept_as_name(word) for word in _left):
+                logger.warning("[FollowUp] words left untranslated: %s", _left[:6])
+                _tl.delivery_degraded = True
         if _privacy_envelope.mapping:
-            _privacy_ok, _privacy_missing = translation_privacy_module.placeholders_preserved(
-                result, _privacy_envelope
-            )
-            if not _privacy_ok:
+            _privacy_missing = [
+                token for token in translation_privacy_module.placeholders_preserved(result, _privacy_envelope)[1]
+                if _privacy_envelope.mapping[token] not in result      # The name itself is there: not omitted.
+            ]
+            if _privacy_missing:
                 logger.error(
                     "[Privacy] provider omitted protected values; retaining available translation: %s",
                     _privacy_missing[:3],
@@ -11653,7 +11613,7 @@ def _translation_cache_asset_fingerprint():
         "learning_policy": al_module.learning_policy.BUILD_ID,
         "handbook": plant_handbook.fingerprint(globals().get("GLOSSARY_LOOKUP", {})),
         "brief": translation_brief.BRIEF_BUILD_ID,
-        "routing": translation_routing.ROUTING_BUILD_ID,
+        "follow_up": translation_follow_up.FOLLOW_UP_BUILD_ID,
         "mention_restoration": "2026-09-10.whole-identity-tokens",
         "prompt_compiler": getattr(prompt_opt_module, "PROMPT_OPTIMIZER_VERSION", ""),
         "tone_semantics": getattr(translation_extras_module, "TRANSLATION_EXTRAS_VERSION", ""),
@@ -11803,6 +11763,11 @@ def cache_set(text, src, tgt, result, force=False):
         return
     if getattr(_tl, "translation_alignment_issues", None):
         logger.debug("[SourceAlignment] refused unverified structured cache write")
+        return
+    if getattr(_tl, "cacheable", None) is False:
+        # Set in nine places that say "send it, but do not learn it" and, until
+        # 2026-12-26, read by none: 「料架」left in Chinese was stored all the same.
+        logger.debug("[Cache] this answer was marked as not to be remembered")
         return
     if _translation_cache_context_bound(text):
         logger.debug("[Cache] skipped context-bound translation")
@@ -12881,7 +12846,7 @@ def _translate_variant_preserving_mentions(canonical, src_lang, tgt_lang, author
     # Ordinary names remain visible; only actual LINE mentions use recoverable
     # placeholders.  translate_openai adds an exact-copy name instruction.
     if not result:
-        result = translate_openai(mention_protected, src_lang, tgt_lang)
+        result = ai_provider.translation_request_budget(translate_openai)(mention_protected, src_lang, tgt_lang)
     if not result:
         return None
     if mention_map:
@@ -14149,7 +14114,7 @@ def translate(text, src, tgt):
         "cacheable", "tm_references", "ge_violations", "factory_knowledge_issues",
         "context_result_cacheable",
         "learning_rejections", "generated_candidate", "nmt_attempted",
-        "translation_alignment_issues", "translation_effort_boost", "review_repair_done",
+        "translation_alignment_issues", "translation_effort_boost",
     ):
         if hasattr(_tl, _request_attr):
             delattr(_tl, _request_attr)
@@ -15774,7 +15739,7 @@ def _translate_core(text, src, tgt):
     # it still must never teach the source-only cache/TM/vector stores.
     # A flattened/partial/duplicate structured response must never be taught
     # as an approved translation by any cache, TM or vector admission branch.
-    if getattr(_tl, "translation_alignment_issues", None):
+    if getattr(_tl, "translation_alignment_issues", None) or getattr(_tl, "cacheable", None) is False:
         _quality_cacheable = False
         _quality_cacheable_for_context = False
     _tl.context_result_cacheable = bool(result and (
@@ -16249,6 +16214,7 @@ def _run_model_compare_and_push(group_id, limit=40):
         try:
             _event_log_write("model_compare", {"version": report.get("version"), "cases": report.get("cases"),
                                                "mistakes": report.get("mistakes"), "monthly": report.get("monthly"),
+                                               "overturned": report.get("overturned"),
                                                "usage": report.get("usage"),
                                                "summary": [{k: s.get(k) for k in ("key", "n", "wrong", "avg_seconds",
                                                             "p90_seconds", "p50_seconds", "p95_seconds", "calls",
@@ -16262,9 +16228,11 @@ def _run_model_compare_and_push(group_id, limit=40):
     finally:
         _MODEL_COMPARE_STATE["running"] = False
     try:
+        # Every wrong sentence is listed: on 2026-12-26 seven of thirteen were cut off.
+        parts = line_delivery_module.split_text(text)[:5]
         with ApiClient(configuration) as api_client:
             MessagingApi(api_client).push_message(PushMessageRequest(
-                to=group_id, messages=[TextMessage(text=_clip_line_text(text))]))
+                to=group_id, messages=[TextMessage(text=part) for part in parts]))
     except Exception:
         logger.exception("[ModelCompare] push failed")
 
@@ -20209,7 +20177,7 @@ def handle_message(event):
             return
         if text.strip() in ("/評測", "/评测", "/eval") and is_group_admin(getattr(source, "user_id", None)):
             # Measures whether a taught mistake recurs on NEW sentences of the same
-            # kind (about 50 calls to the cheapest model; runs in the background).
+            # kind (about 50 calls to the factory model; runs in the background).
             if _LEARNING_EVAL_STATE["running"]:
                 _msg = "📊 評測進行中，完成後會把結果傳到這個群組。"
             else:
@@ -24854,9 +24822,9 @@ id2zh | 料件後端損傷 | Barang rusak dari belakang" style="width:100%;paddi
     <div style="flex:1">
       <label style="color:#888;font-size:11px;display:block;margin-bottom:4px">短訊息(便宜)</label>
       <select id="aip-oai-default" style="width:100%;padding:8px;border-radius:6px;border:1px solid #2a2a3e;background:#1a1a2e;color:#fff;font-size:12px">
-        <option value="gpt-6-luna">GPT-6 Luna（$0.10/$0.50，最快）</option>
-        <option value="gpt-6.1-terra">GPT-6.1 Terra（$1/$5，困難句）</option>
-        <option value="gpt-6.2-sol">GPT-6.2 Sol（$2/$10，長公告）</option>
+        <option value="gpt-6-luna">GPT-6 Luna（$0.10/$0.50，最省）</option>
+        <option value="gpt-6.1-terra">GPT-6.1 Terra（$1/$5，一般訊息）</option>
+        <option value="gpt-6.2-sol">GPT-6.2 Sol（$2/$10，重要公告）</option>
         <option value="gpt-4.1-mini">GPT-4.1 mini（$0.40/$1.60）</option>
         <option value="gpt-4.1">GPT-4.1（$2/$8）</option>
       </select>
@@ -24864,9 +24832,9 @@ id2zh | 料件後端損傷 | Barang rusak dari belakang" style="width:100%;paddi
     <div style="flex:1">
       <label style="color:#888;font-size:11px;display:block;margin-bottom:4px">長訊息(升級)</label>
       <select id="aip-oai-upgrade" style="width:100%;padding:8px;border-radius:6px;border:1px solid #2a2a3e;background:#1a1a2e;color:#fff;font-size:12px">
-        <option value="gpt-6.2-sol">GPT-6.2 Sol（$2/$10，長公告）</option>
-        <option value="gpt-6.1-terra">GPT-6.1 Terra（$1/$5，困難句）</option>
-        <option value="gpt-6-luna">GPT-6 Luna（$0.10/$0.50，最快）</option>
+        <option value="gpt-6.2-sol">GPT-6.2 Sol（$2/$10，重要公告）</option>
+        <option value="gpt-6.1-terra">GPT-6.1 Terra（$1/$5，一般訊息）</option>
+        <option value="gpt-6-luna">GPT-6 Luna（$0.10/$0.50，最省）</option>
         <option value="gpt-4.1">GPT-4.1（$2/$8）</option>
       </select>
     </div>
@@ -24879,7 +24847,7 @@ id2zh | 料件後端損傷 | Barang rusak dari belakang" style="width:100%;paddi
     </div>
     <label class="toggle" style="transform:scale(0.7)"><input type="checkbox" id="aip-oai-flex" onchange="aipSetFlexBg(this.checked)"><span class="slider"></span></label>
   </div>
-  <div style="margin-top:8px;font-size:10px;color:#666;line-height:1.5">系統會逐句判斷難度：一般句用 Luna、困難句用 Terra、長公告用 Sol，不需要手動切換。</div>
+  <div style="margin-top:8px;font-size:10px;color:#666;line-height:1.5">一般訊息用 Terra，多段或長公告用 Sol，不需要手動切換。</div>
 </div>
 </div>
 
@@ -25483,9 +25451,9 @@ id2zh | 料件後端損傷 | Barang rusak dari belakang" style="width:100%;paddi
 <div style="flex:1">
 <div style="font-size:12px;color:#8a8a9a;margin-bottom:4px">預設模型（短訊息）</div>
 <select id="modelDefault" onchange="onModelChange()" style="width:100%;padding:6px;border-radius:6px;border:1px solid #3a3a4e;background:#0d0d1a;color:#e0e0e0;font-size:12px">
-<option value="gpt-6-luna">GPT-6 Luna（$0.10/$0.50，最快）</option>
-<option value="gpt-6.1-terra">GPT-6.1 Terra（$1/$5，困難句）</option>
-<option value="gpt-6.2-sol">GPT-6.2 Sol（$2/$10，長公告）</option>
+<option value="gpt-6-luna">GPT-6 Luna（$0.10/$0.50，最省）</option>
+<option value="gpt-6.1-terra">GPT-6.1 Terra（$1/$5，一般訊息）</option>
+<option value="gpt-6.2-sol">GPT-6.2 Sol（$2/$10，重要公告）</option>
 <option value="gpt-4.1-mini">GPT-4.1 mini（$0.40/$1.60）</option>
 <option value="gpt-4.1">GPT-4.1（$2/$8）</option>
 </select>
@@ -25493,9 +25461,9 @@ id2zh | 料件後端損傷 | Barang rusak dari belakang" style="width:100%;paddi
 <div style="flex:1">
 <div style="font-size:12px;color:#8a8a9a;margin-bottom:4px">升級模型（長訊息）</div>
 <select id="modelUpgrade" onchange="onModelChange()" style="width:100%;padding:6px;border-radius:6px;border:1px solid #3a3a4e;background:#0d0d1a;color:#e0e0e0;font-size:12px">
-<option value="gpt-6.2-sol">GPT-6.2 Sol（$2/$10，長公告）</option>
-<option value="gpt-6.1-terra">GPT-6.1 Terra（$1/$5，困難句）</option>
-<option value="gpt-6-luna">GPT-6 Luna（$0.10/$0.50，最快）</option>
+<option value="gpt-6.2-sol">GPT-6.2 Sol（$2/$10，重要公告）</option>
+<option value="gpt-6.1-terra">GPT-6.1 Terra（$1/$5，一般訊息）</option>
+<option value="gpt-6-luna">GPT-6 Luna（$0.10/$0.50，最省）</option>
 <option value="gpt-4.1">GPT-4.1（$2/$8）</option>
 <option value="gpt-4.1-mini">GPT-4.1 mini（$0.40/$1.60）</option>
 </select>
@@ -25518,10 +25486,10 @@ id2zh | 料件後端損傷 | Barang rusak dari belakang" style="width:100%;paddi
   </div>
 </div>
 <div style="font-size:11px;color:#666;margin-top:6px;padding:6px 8px;background:#0d0d1a;border-radius:6px;border:1px solid #2a2a3e;line-height:1.6">
-<b>翻譯用哪個模型由系統逐句決定（2026-12-26）</b><br>
-<b>GPT-6 Luna</b>：一般句，走快速通道。<br>
-<b>GPT-6.1 Terra</b>：困難句，例如有條件、反問、省略主詞、廠內多義字。<br>
-<b>GPT-6.2 Sol</b>：長公告。<br>
+<b>翻譯用哪個模型由系統決定（2026-12-26）</b><br>
+<b>GPT-6.1 Terra</b>：一般訊息。實測 60 句，錯得最少，每月費用和混用 Luna 差不多。<br>
+<b>GPT-6.2 Sol</b>：三段以上或很長的公告。<br>
+<b>GPT-6 Luna</b>：只有把環境變數 TRANSLATION_RISK_TO_QUALITY 設成 0（最省）時才用。<br>
 廠內手冊會在 OpenAI 端快取 12 小時，重複的部分只收 5～10% 費用。<br>
 價格格式：每百萬 input/output token（USD）。
 </div>
@@ -25532,7 +25500,7 @@ id2zh | 料件後端損傷 | Barang rusak dari belakang" style="width:100%;paddi
 <select id="visionModel" style="width:100%;padding:6px;border-radius:6px;border:1px solid #3a3a4e;background:#0d0d1a;color:#e0e0e0;font-size:12px;margin-bottom:8px">
 <option value="gpt-6.2-sol">GPT-6.2 Sol（$2/$10，工單細字最準）</option>
 <option value="gpt-6.1-terra">GPT-6.1 Terra（$1/$5，一般照片）</option>
-<option value="gpt-6-luna">GPT-6 Luna（$0.10/$0.50，最快）</option>
+<option value="gpt-6-luna">GPT-6 Luna（$0.10/$0.50，最省）</option>
 <option value="gpt-4.1-mini">GPT-4.1 mini（$0.40/$1.60）</option>
 <option value="gpt-4.1">GPT-4.1（$2/$8）</option>
 </select>
@@ -35359,7 +35327,7 @@ def health():
         "card_design_build": line_card_design.DESIGN_BUILD_ID,
         "plant_handbook": {"build": plant_handbook.HANDBOOK_BUILD_ID, "fingerprint": plant_handbook.fingerprint(GLOSSARY_LOOKUP)},
         "message_brief_build": translation_brief.BRIEF_BUILD_ID,
-        "translation_routing_build": translation_routing.ROUTING_BUILD_ID,
+        "translation_follow_up_build": translation_follow_up.FOLLOW_UP_BUILD_ID,
         "webhook_runtime_build": webhook_runtime.BUILD_ID,
         "worker_startup_build": _WORKER_STARTUP_BUILD,
         "provider_error_policy_build": ai_provider.ERROR_POLICY_BUILD_ID,

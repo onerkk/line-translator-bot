@@ -240,7 +240,7 @@ def test_known_terminology_is_not_an_automatic_model_upgrade(monkeypatch):
     source = "請檢查機台護罩。"
     app._tl.semantic_contract = app.build_translation_semantic_contract(source, "zh", "id")
     assert app._tl.semantic_contract["has_risk"]
-    assert app.pick_model(source) == ai_provider.DEFAULT_OPENAI_MODEL
+    assert app.pick_model(source) == ai_provider.DEFAULT_OPENAI_FACTORY_MODEL
     # A long notice goes to the strongest model.
     assert app.pick_model(SOURCE) == ai_provider.DEFAULT_OPENAI_UPGRADE_MODEL
 

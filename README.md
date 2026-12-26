@@ -8,17 +8,20 @@
 ## 現在怎麼運作（2026-12-26 起）
 
 1. **本機先整理**（約 0.04 秒，不花錢）：人名、客戶名、電話換成 `[Person1]`、`[Customer1]` 這種代號；找出這一句真的用到的詞、相近的已核准修正、前後對話。
-2. **本機判斷難度**（`translation_routing.py`），決定用哪個模型：
+2. **選模型**（`app.pick_model`）：
 
    | 訊息 | 模型 |
    |---|---|
-   | 一般句子 | `gpt-6-luna` |
-   | 難句（條件、否定、一字多義、被動、錯字、多個子句） | `gpt-6.1-terra` |
-   | 長公告（預設 150 字以上） | `gpt-6.2-sol` |
+   | 一般訊息 | `gpt-6.1-terra` |
+   | 公告（正式公告、三段以上，或約 180 字以上） | `gpt-6.2-sol` |
+
+   以前會先判斷句子難不難，簡單的給 `gpt-6-luna`。60 題實測，Luna 在「簡單句」錯的比例和其他句子一樣，判斷沒有用，所以拿掉。只用一個模型也只要存一份手冊，每月費用差不多。
 
 3. **只送一次請求**：固定的《工廠翻譯手冊》（`plant_handbook.py`，供應商端快取 12 小時）＋這一句自己的短備註（`translation_brief.py`）。
 4. **回來後**還原人名並檢查。檢查只決定「要不要記住這句」，不會改寫譯文。
-5. **完全沒拿到結果**時才走另一條路線一次（別家供應商，沒有就用隔壁模型）。不會為了品質重翻同一句。
+5. **一則訊息只翻一次**，不會為了品質重翻。只有兩種情況會多問一次，最多一次：
+   - **完全沒拿到結果**：改走另一條路線（別家供應商，沒有就用隔壁模型）。
+   - **已經確定不能用**（`translation_follow_up.py`）：譯文裡還留著沒翻的字，或出現你審核過的錯誤講法。在同一段對話裡請同一個模型補完，補的比較差就用原本的。人名、客戶名可以留中文，問過一次就記得。
 
 ### 翻錯了要改哪裡
 
@@ -39,7 +42,8 @@
 
 ### 怎麼知道翻得好不好
 
-- `/比較`（預設 40 題，`/比較 60` 較準）：同一批句子讓每個模型翻，列出錯的原文和譯文、秒數、照真實用量估的每月費用。題目一半是歷史難句，一半來自 `translation_exam.json`（192 句沒教過的日常句子）。題目不可以抄進手冊，否則考的是背誦。
+- `/比較`（預設 40 題，`/比較 60` 較準）：同一批句子讓每個模型翻，列出每一題錯的原文和譯文、秒數、每月費用。題目一半是歷史難句，一半來自 `translation_exam.json`（228 句沒教過的日常句子和公告）。題目不可以抄進手冊，否則考的是背誦；用來找過問題的題目要換新。
+  - 評審看得到你確認過的規則和手冊裡相關的條目；它說「錯」的都會再複查一次，改判的另外列出。
   - **每個模型都錯同一題**＝程式或手冊的問題，先看那句送給模型前有沒有被改過，不要急著換貴的模型。
   - 差一兩題是誤差，報告會直接寫分不分得出高下。
 - `/評測`：檢查教過的錯誤會不會在新句子再犯。
@@ -49,8 +53,8 @@
 
 | 變數 | 預設 | 作用 |
 |---|---|---|
-| `TRANSLATION_RISK_TO_QUALITY` | `1` | `0`＝難句也用 Luna，最省 |
-| `TRANSLATION_FAST_TIER` | `luna` | OpenAI 快速通道，價格 2 倍；`all` 全部模型、`off` 關閉 |
+| `TRANSLATION_RISK_TO_QUALITY` | `1` | `0`＝一般訊息改用 Luna，最省但比較會翻錯 |
+| `TRANSLATION_FAST_TIER` | `luna` | OpenAI 快速通道，價格 2 倍；`all`＝Terra、Sol 也走快速通道，`off` 關閉 |
 | `TRANSLATION_REASONING_EFFORT` | `low` | 每個模型固定一種，換來換去會讓快取失效 |
 | `OPENAI_TRANSLATION_RESPONSES_API` | `1` | `0`＝改回 Chat Completions |
 | `OPENAI_TRANSLATION_EXPLICIT_CACHE` | `1` | `0`＝不用 12 小時快取 |
@@ -91,7 +95,7 @@ python tests/flex_preview.py out.html cards.json --width 360
 
 1. 到 [OpenAI Platform](https://platform.openai.com/api-keys) 申請
 2. 建立一組 API Key
-3. 儲值一點額度（一般句 gpt-6-luna、難句 gpt-6.1-terra、長公告 gpt-6.2-sol；備援 Claude Haiku 5.5／Sonnet 5.6、Gemini）
+3. 儲值一點額度（一般訊息 gpt-6.1-terra、公告 gpt-6.2-sol；備援 Claude Haiku 5.5／Sonnet 5.6、Gemini）
 
 ### 3. 一台伺服器（以下任選一個）
 
@@ -222,7 +226,7 @@ Dewi：Terima kasih, bos
 ### 費用大概多少？
 - LINE Bot：回覆免費；主動推播依官方帳號方案計算。
 - OpenAI（2026-12-26 官方價，每百萬 token 輸入／快取輸入／輸出，美元）：`gpt-6-luna` 0.10／0.01／0.50，`gpt-6.1-terra` 1／0.05／5，`gpt-6.2-sol` 2／0.10／10。快速通道 2 倍。12 小時快取寫入一次是輸入價的 2.5 倍。
-- 每天約 30 則時，估計每月新台幣 60～150 元（依難句比例與公告數量而定）。這是用官方單價算的，實際以 OpenAI 帳單為準。
+- 每天約 30 則時，估計每月新台幣 50～90 元（手冊暫存最多約 45 元、訊息約 20 元，其餘是公告，每則約 0.4 元）。這是用官方單價和 60 題實測算的，實際以 OpenAI 帳單為準。
 - 備援：Claude `claude-haiku-5-5`／`claude-sonnet-5-6`，Gemini `gemini-3.5-flash-lite`。舊模型名稱會自動換成現行版本。
 
 ---
@@ -234,9 +238,9 @@ line-translator-bot/
 ├── app.py                      # LINE 訊息流程、後台、翻譯管線
 ├── plant_handbook.py           # 工廠翻譯手冊：角色、讀法、詞義、站別、例句
 ├── translation_brief.py        # 單一訊息的備註：用到的詞、相近修正、前後對話、代號
-├── translation_routing.py      # 判斷句子難度，選模型
+├── translation_follow_up.py    # 譯文沒翻完或又出現審核過的錯誤時，請模型補一次
 ├── ai_provider.py              # OpenAI／Claude／Gemini 呼叫、快取、備援
-├── translation_exam.json       # 192 句驗收題（不可抄進手冊）
+├── translation_exam.json       # 228 句驗收題（不可抄進手冊）
 ├── glossary_data.json          # 全廠固定詞
 ├── factory_knowledge.json      # 工廠情境知識卡
 ├── translation_reviews/        # 已審核的單句修正

@@ -95,12 +95,12 @@ def test_report_scores_each_model_on_the_same_new_sentences():
     son = [t for p, t in sentences if p == "anthropic"]
     assert cur == son and sum(t.startswith("新句 ") for t in cur) == 2      # reviewed kinds, rewritten
     unseen = {item["source"] for item in cmp.everyday_cases(500)}
-    assert len(unseen) >= 190 and sum(t in unseen for t in cur) == 2         # everyday messages, as written
+    assert len(unseen) >= 220 and sum(t in unseen for t in cur) == 2         # everyday messages, as written
     assert by["current"]["kinds"] == {"everyday": {"scored": 2, "wrong": 2}, "reviewed": {"scored": 2, "wrong": 2}}
     text = cmp.summary_text(report, "abc1234")
     assert "現行設定：錯 4/4" in text and "Claude Sonnet 5.6：錯 0/4" in text and "數量錯" in text
     # the reader sees the sentence and what was written, not an item number
-    assert "✗ 新句 " in text and "① salah" in text
+    assert "：新句 " in text and "① salah" in text
 
 
 def test_missing_translation_counts_as_wrong_and_unavailable_providers_are_skipped():
@@ -168,42 +168,18 @@ def test_judge_falls_back_and_incomplete_runs_are_not_ranked(monkeypatch):
     assert "沒有評到分" in text and "評審失敗 1 題" in text and "不能拿來比較" in text and "錯最少" not in text
 
 
-def test_hard_sentences_use_the_factory_model_and_the_switch_turns_it_off(monkeypatch):
-    monkeypatch.setattr(app, "_translation_cp_router_enabled", lambda: True)
-    monkeypatch.delenv("TRANSLATION_RISK_TO_QUALITY", raising=False)
-    routine, notice = app._translation_cp_tier_models()
-    factory = app._translation_factory_model()
-    assert len({routine, factory, notice}) == 3
-    trap = "可以請她們先放這一把嗎"            # matches the 11/18 release review rule
-    plain = "今天天氣很好"
-    assert app._known_trap_cards(trap) and not app._known_trap_cards(plain)
-    app._tl.__dict__.pop("force_model", None)
-    assert app.pick_model(trap) == factory and app.pick_model(plain) == routine
-    token = app._RISK_ROUTE_OVERRIDE.set(False)
-    try:
-        assert app.pick_model(trap) == routine
-    finally:
-        app._RISK_ROUTE_OVERRIDE.reset(token)
-    monkeypatch.setenv("TRANSLATION_RISK_TO_QUALITY", "0")
-    assert app.pick_model(trap) == routine
-
-
 def test_usage_comes_from_real_messages_and_the_judge_is_not_one(monkeypatch):
-    """The judge asks pick_model for a model; it was counted as 65 easy chat messages."""
+    """The judge asks pick_model for a model; it was once counted as 65 easy chat messages."""
     import time
     now = time.time()
-    trap, plain = "可以請她們先放這一把嗎", "今天加班"
-    rows = [{"ts": now - 2 * 86400 + n, "src": trap if n % 4 == 0 else plain, "model": "gpt-6-luna"} for n in range(40)]
-    rows += [{"ts": now, "src": trap, "model": "cache"}, {"ts": now, "src": trap, "model": "gpt-6.2-sol"},
-             {"ts": now - 30 * 86400, "src": trap, "model": "gpt-6-luna"}]
+    rows = [{"ts": now - 2 * 86400 + n, "src": "今天加班", "model": "gpt-6.1-terra"} for n in range(40)]
+    rows += [{"ts": now, "src": "今天加班", "model": "cache"}, {"ts": now - 30 * 86400, "src": "今天加班", "model": "gpt-6.1-terra"}]
     monkeypatch.setattr(app, "translation_log", rows)
     for _ in range(50):
         app.pick_model("評分")
     usage = app.live_translation_usage()
-    assert usage["messages"] == 40 and usage["hard_share"] == 0.25 and round(usage["per_day"]) == 20
-    monkeypatch.setattr(app, "translation_log", rows[36:40])
-    assert app.live_translation_usage()["per_day"] is not None
-    monkeypatch.setattr(app, "translation_log", [{"ts": now - 60, "src": plain, "model": "gpt-6-luna"}])
+    assert usage["messages"] == 40 and round(usage["per_day"]) == 20
+    monkeypatch.setattr(app, "translation_log", [{"ts": now - 60, "src": "今天加班", "model": "gpt-6.1-terra"}])
     assert app.live_translation_usage()["per_day"] is None          # An hour of data is not a daily rate.
     monkeypatch.setattr(app, "translation_log", [])
     assert app.live_translation_usage() is None
@@ -247,19 +223,29 @@ def test_live_setup_reuses_the_answer_of_the_model_it_would_ask():
 
 
 def test_monthly_cost_uses_real_volume_and_counts_the_stored_handbook(monkeypatch):
-    monkeypatch.setattr(app, "live_translation_usage", lambda days=7: {"messages": 90, "days": 3.0, "per_day": 30.0, "hard_share": 0.25})
+    monkeypatch.setattr(app, "live_translation_usage", lambda days=7: {"messages": 180, "days": 3.0, "per_day": 60.0})
     report = _run()
-    monthly = {row["key"]: row["twd"] for row in report["monthly"]}
+    monthly = {row["key"]: row["twd"] for row in report["monthly"]["rows"]}
     luna, terra, keep = 0.0002 * 32, 0.002 * 32, 60 * 0.02 * 32      # two directions, twice a day
-    assert monthly["gpt-6-luna"] == round(900 * luna + keep) and monthly["gpt-6.1-terra"] == round(900 * terra + keep)
-    assert monthly["current"] == round(900 * (0.75 * luna + 0.25 * terra) + 2 * keep)
+    assert monthly["gpt-6-luna"] == round(1800 * luna + keep) and monthly["gpt-6.1-terra"] == round(1800 * terra + keep)
+    live = report["summary"][0]
+    assert live["storage_usd"] > 0 and monthly["current"] == round(
+        1800 * live["twd_per_1000"] / 1000 + 60 * live["storage_usd"] * 32)
     text = cmp.summary_text(report)
-    assert "難句約 25%" in text and "估每月上限" in text and f"現行 NT${monthly['current']}" in text
-    # with TRANSLATION_RISK_TO_QUALITY=0 the live setup is Luna alone
-    off = cmp._monthly({e["key"]: e for e in report["summary"]}, dict(report["usage"], hard_upgraded=False))
-    assert off[0]["twd"] == monthly["gpt-6-luna"]
-    monkeypatch.setattr(app, "live_translation_usage", lambda days=7: {"messages": 3, "days": 0.1, "per_day": None, "hard_share": 0.0})
-    assert "還不到一天" in cmp.summary_text(_run())
+    assert "照最近 3 天的真實用量（每天約 60 則）估，每月約" in text and f"現行設定 NT${monthly['current']}" in text
+
+
+def test_the_monthly_cost_is_never_left_out_in_silence(monkeypatch):
+    """The log is cleared by every deploy; on 2026-12-26 the line was simply missing from the report."""
+    for usage in (None, {"messages": 3, "days": 0.1, "per_day": None}):
+        monkeypatch.setattr(app, "live_translation_usage", lambda days=7, u=usage: u)
+        text = cmp.summary_text(_run())
+        assert "還沒有滿一天的訊息紀錄" in text and "先用每天 30 則估，每月約：現行設定 NT$" in text
+    unpriced = _run()
+    for entry in unpriced["summary"]:
+        entry["priced"] = 0
+    unpriced["monthly"] = cmp._monthly(unpriced["summary"], None)
+    assert "這次不估每月費用" in cmp.summary_text(unpriced)
 
 
 def test_storing_the_handbook_is_not_charged_to_whoever_runs_first(monkeypatch):
@@ -297,6 +283,15 @@ def test_a_rule_made_answer_is_not_scored_as_a_missing_model(monkeypatch):
     row = cmp.translate_with(app, "放了", "zh", "id", "openai", "gpt-6-luna")
     assert row["priced"] and row["calls"] == 1 and row["errors"] == [] and row["output"] == "Sudah."
 
+    def follow_up_timed_out(*args, **kwargs):
+        answered_then_refused()
+        cmp.ai_provider._CALL_RECORDER.get().append({"provider": "openai", "model": "gpt-6-luna", "live_model": "gpt-6-luna",
+                                                     "cost_usd": 0.0, "seconds": 8.0, "error": "TimeoutError"})
+        return "Sudah."
+    monkeypatch.setattr(cmp.learning_eval_live, "translate_text", follow_up_timed_out)
+    row = cmp.translate_with(app, "放了", "zh", "id", "openai", "gpt-6-luna")
+    assert row["priced"] and row["cost_usd"] == 0.0002 and row["output"] == "Sudah."
+
 
 def test_same_sentence_wrong_everywhere_points_at_the_program():
     report = _run(wrong=lambda model, text: text == "句")
@@ -321,14 +316,89 @@ def test_judge_choice():
     assert cmp.pick_judge(lambda p: p == "openai", lambda p: False) == (None, "gpt-6.2-sol")
 
 
+def _judge_with(monkeypatch, *answers):
+    prompts, queue = [], list(answers)
+
+    def ask(app_module, model, prompt, max_tokens):
+        prompts.append(prompt)
+        answer = queue.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+    monkeypatch.setattr(cmp.learning_eval_live, "_ask", ask)
+    return prompts
+
+
+REVIEWED = {"source": "a", "original": "b", "corrected": "c", "reason": "d"}
+
+
 def test_the_judge_knows_what_the_owner_confirmed(monkeypatch):
-    prompts = []
-    monkeypatch.setattr(cmp.learning_eval_live, "_ask",
-                        lambda app_module, model, prompt, max_tokens: prompts.append(prompt) or '{"correct": true, "error": ""}')
-    reviewed = {"source": "a", "original": "b", "corrected": "c", "reason": "d"}
-    for case in (cmp.everyday_cases(1, seed=4)[0], reviewed):
-        cmp.judge(app, case, "x", "y", "m")
-    assert all("without naming a crane" in p and "pak / bos" in p for p in prompts)
+    prompts = _judge_with(monkeypatch, *['{"correct": true, "error": ""}'] * 2)
+    for case in (cmp.everyday_cases(1, seed=4)[0], REVIEWED):
+        cmp.judge(app, dict(case, owner_notes="<notes>\n- jaga sikap kerja\n</notes>"), "x", "y", "m")
+    assert all("without naming a crane" in p and "pak / bos" in p and "jaga sikap kerja" in p for p in prompts)
+    prompts = _judge_with(monkeypatch, '{"correct": true, "error": ""}')
+    cmp.judge(app, dict(REVIEWED, src_lang="zh", tgt_lang="id"), "這把打錯了", "y", "m")
+    assert "漏打 lupa diinput" in prompts[0] and "夜班" not in prompts[0]      # The lines about its words, not the whole page.
+
+
+def test_the_judge_reads_the_notes_the_translator_got(monkeypatch):
+    """Two of seven reported mistakes were wordings the owner had approved; the judge had not been told."""
+    def translate_text(app_module, text, src, tgt, hide_learning):
+        cmp.ai_provider._CALL_RECORDER.get().append({
+            "provider": "openai", "model": "gpt-6.1-terra", "live_model": "gpt-6.1-terra", "cost_usd": 0.001, "priced": True,
+            "seconds": 1.0, "error": "", "request": "<style>x</style>\n<notes>\n- 不圓\n</notes>\n<message>\n句\n</message>"})
+        return "ok"
+    monkeypatch.setattr(cmp.learning_eval_live, "translate_text", translate_text)
+    assert cmp.translate_with(app, "x", "id", "zh", "openai", "gpt-6.1-terra")["owner_notes"] == "<notes>\n- 不圓\n</notes>"
+    seen = []
+    cmp.run(app, limit=2, seed=1, judge_model="j", variant_model="v", configs=CONFIGS[1:2], variant_fn=lambda a, c, m: "句",
+            judge_fn=lambda a, case, v, o, m: seen.append(case["owner_notes"]) or {"correct": True, "error": ""})
+    assert seen and all("不圓" in notes and "<message>" not in notes for notes in seen)
+
+
+def test_a_wrong_verdict_is_looked_at_twice(monkeypatch):
+    wrong = '{"correct": false, "error": "多譯"}'
+    prompts = _judge_with(monkeypatch, wrong, '{"real": false, "why": "是確認過的說法"}')
+    verdict = cmp.judge(app, REVIEWED, "x", "y", "m")
+    assert verdict["correct"] is True and verdict["overturned"] == "多譯" and "多譯" in prompts[1]
+    _judge_with(monkeypatch, wrong, '{"real": true, "why": ""}')
+    assert cmp.judge(app, REVIEWED, "x", "y", "m") == {"correct": False, "error": "多譯", "judge": "m"}
+    _judge_with(monkeypatch, wrong, TimeoutError("offline"))
+    assert cmp.judge(app, REVIEWED, "x", "y", "m")["correct"] is False    # No second opinion: the first one stands.
+
+
+def test_overturned_verdicts_are_shown_and_not_counted():
+    report = cmp.run(app, limit=2, seed=1, judge_model="j", variant_model="v", configs=CONFIGS, variant_fn=lambda a, c, m: "句",
+                     translate_fn=_fake_models([]),
+                     judge_fn=lambda a, c, v, o, m: {"correct": True, "error": "", "overturned": "多譯"})
+    assert report["summary"][0]["wrong"] == 0 and len(report["overturned"]) >= 2
+    text = cmp.summary_text(report)
+    assert "改判沒錯的" in text and "原本說：多譯" in text
+
+
+def test_every_wrong_sentence_is_listed_and_the_conclusion_comes_first():
+    report = _run(wrong=lambda model, text: True, limit=40)
+    text = cmp.summary_text(report)
+    assert "沒列出" not in text and "現行設定錯的 40 題" in text
+    assert all(m["id"] in text for m in report["mistakes"])
+    assert text.index("評審模型") < text.index("現行設定錯的")
+    only_luna = cmp.summary_text(_run(wrong=lambda model, text: model == "gpt-6-luna" and text == "句" * 2))
+    assert "現行對、別的設定錯的 1 題" in only_luna or "現行設定錯的 1 題" in only_luna
+
+
+def test_a_long_report_is_sent_in_several_messages(monkeypatch):
+    sent = []
+
+    class Api:
+        def __init__(self, _client): pass
+        def push_message(self, request): sent.append(request)
+    monkeypatch.setattr(app, "MessagingApi", Api)
+    monkeypatch.setattr(cmp, "run", lambda *a, **k: {"cases": 1, "summary": [], "mistakes": []})
+    monkeypatch.setattr(cmp, "summary_text", lambda report, version: "\n".join(f"第 {n} 行：" + "錯" * 60 for n in range(180)))
+    app._run_model_compare_and_push("Cx", limit=5)
+    texts = [m.text for m in sent[0].messages]
+    assert 2 <= len(texts) <= 5 and all(len(t) <= 5000 for t in texts) and "第 179 行" in texts[-1]
 
 
 def test_everyday_messages_are_judged_against_their_reference(monkeypatch):
@@ -347,6 +417,6 @@ def test_the_exam_stays_unseen():
     known = "\n".join(p.read_text(encoding="utf-8") for p in
                        [root / "factory_knowledge.json", root / "plant_handbook.py", *sorted((root / "translation_reviews").glob("*.json"))])
     items = json.loads((root / "translation_exam.json").read_text(encoding="utf-8"))["items"]
-    assert len({i["source"] for i in items}) == len(items) >= 190
+    assert len({i["source"] for i in items}) == len(items) >= 220
     leaked = [i["source"] for i in items if len(i["source"]) >= 10 and i["source"] in known]
     assert leaked == []

@@ -323,14 +323,10 @@ def compose(text: str, src: str, tgt: str, *, glossary: Mapping[str, Any] | None
     return stable, "\n".join(unique)
 
 
-def user_message(brief: str, message: str, *, draft: str = "", defects: Sequence[str] = ()) -> str:
+def user_message(brief: str, message: str) -> str:
     """The brief first, the text to translate last and clearly delimited."""
     parts = [brief] if brief else []
     parts.append("<message>\n" + message + "\n</message>")
-    if draft:
-        parts.append("<rejected_translation>\n" + draft + "\n</rejected_translation>\n"
-                     + ("It is unusable: " + "; ".join(str(item) for item in defects[:6]) + ". " if defects else "")
-                     + "Translate the text inside <message> again, completely.")
     return "\n".join(parts)
 
 
