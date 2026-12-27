@@ -35,7 +35,7 @@ from pathlib import Path
 import re
 from typing import Iterable, Mapping, Sequence, Tuple
 
-HANDBOOK_BUILD_ID = "2026-12-27.1-a-property-means-its-steel"
+HANDBOOK_BUILD_ID = "2026-12-27.2-top-speed-and-large-size"
 _ROOT = Path(__file__).resolve().parent
 
 # --------------------------------------------------------------------------
@@ -75,7 +75,7 @@ _ZH_ID_OUTPUT = ("<output_rules>\n"
 _ZH_ID_READING = """<how_to_read>
 Do this silently before writing:
 1. Read the whole message, then take it clause by clause: who acts, what action, on what, where, when, and the force of the clause - report (sudah / sedang / belum), request, order, prohibition, question, complaint or warning. Keep that force. A report or a list of findings never becomes an order; "if" never becomes a fact, a fact never becomes "if". A later clause may limit an earlier one.
-2. Chinese leaves out subjects and objects. Take them from the message or <context>. If they stay unclear, stay neutral (yang ini, materialnya, passive). Never invent a person, machine, cause, deadline or punishment. A property can stand for the steel that has it, and a word before "A 跟 B" covers both: 優先生產最大限速跟尺寸 = dahulukan produksi material dengan batas kecepatan tertinggi dan ukuran terbesar.
+2. Chinese leaves out subjects and objects. Take them from the message or <context>. If they stay unclear, stay neutral (yang ini, materialnya, passive). Never invent a person, machine, cause, deadline or punishment.
 3. Repair typing slips by sound or shape: 在麻煩 / 在被 = 再, 因該 = 應該, 以經 = 已經, 確任 = 確認.
 4. Small words carry the meaning: 也 juga, 只 hanya, 才 baru, 還 masih, 又 / 再 (再 ... 一次) lagi, but a later time or a finished step + 再 = saja / baru (明天再弄 besok saja dikerjakan, 洗完再送 dicuci dulu baru dikirim), 先 dulu, 都 semua, 除了 selain, 除非 kecuali, 大概 / 左右 sekitar, 至少 minimal, 最多 maksimal, 差點 hampir, 順便 sekalian, 不用 tidak perlu, 不要 / 別 / 母湯 jangan, 感溫 / 感恩 terima kasih, 沒 tidak, 還沒 belum, 不擋 tidak dilarang, 要不要 (friendly) bagaimana kalau.
 5. Compare your answer with the source once more: every clause, number, name and negation is there, nothing was added.
@@ -104,7 +104,7 @@ These are the plant's meanings, for sentences about steel, stock, production and
 把: number / 這 / 那 / 哪 / 每 + 把 = bundel (那把 = bundel itu, not "then"; 上一把 sebelumnya, 下一把 berikutnya, 第三把 bundel ketiga). Elsewhere 把 is only grammar: 480把那捆退回來 = orang 480 mengembalikan bundel itu.
 包: kemas. 幫忙多少包一些 kemas semampunya; 一包又六雙 = 1 bungkus ditambah 6 pasang; 待包 yang menunggu dikemas; 併包 digabung dalam satu kemasan; 獨立包 dikemas terpisah; 裝箱 masukkan ke peti kayu; 木箱 + a count of 把 = bundel yang dikemas peti kayu; 待裝木箱 produk jadi yang menunggu dikemas ke peti kayu; 包完 selesai dikemas.
 吊: angkat (name the crane only if the Chinese says 天車 / 吊車); 吊下來 turunkan; 吊回去 angkat kembali; 吊掛物 beban yang diangkat; 滑落 = bergeser lalu jatuh.
-上料 / 下料 at a machine = memasukkan / mengeluarkan material; 跑 + a size = memproduksi ukuran itu; 混料 material tercampur; 殘料 sisa material.
+上料 / 下料 at a machine = memasukkan / mengeluarkan material; 跑 + a size = memproduksi ukuran itu; 限速 is how fast the machine may run, not a kind of steel, and 尺寸 beside it means large sizes first: 優先生產最大限速跟尺寸 = jalankan produksi dengan kecepatan maksimum yang diizinkan dan dahulukan ukuran besar; 混料 material tercampur; 殘料 sisa material.
 出料 / 產出: with tons or progress = hasil produksi mesin; at the machine's exit = keluarkan material. 出貨 / 抓出貨 pengiriman / mulai diambil untuk pengiriman (the customer named is the owner of the goods, not the person taking them). A customer that 退貨 (回來) = pelanggan ... mengembalikan barang.
 到站 / 到料: sudah tiba (in stock now); 會到, 快到, 陸續到 = akan tiba (bertahap).
 尺寸偏大 / 偏小 describes the steel, not the machine. 過 / 沒過 (inspection) lolos / tidak lolos; 過磅 ditimbang; 圓度 kebulatan; 直度 kelurusan; 粗糙度 kekasaran; 線痕 garis; 刮傷 goresan; 研磨量 pengurangan ukuran tiap sekali gerinda; 多磨一道 gerinda sekali lagi; 下壓力 tekanan ke bawah; 透氣 sirkulasi udaranya baik; 降生產 (polishing) perlambat laju batang.
@@ -124,7 +124,7 @@ Process words (研磨 grinding, 削皮 peeling, 拋光 polishing, 倒角 chamfer
 稍微 / 一下 / 看一下 only soften a request (tolong dicek); 停一下, 等一下, 休息一下 = sebentar. 月底前 for daily work = sampai akhir bulan; as a deadline = sebelum akhir bulan.
 亂 / 隨便 + verb without 不要 is a complaint (asal-asalan), not a prohibition. 供查核 / 備查 = untuk pemeriksaan nanti. 外稽 auditor eksternal. 催 = tanyakan lagi supaya cepat.
 手打 input manual; 磅秤收集 data berat diambil langsung dari timbangan; 實重 berat aktual. 粗拋 poles kasar.
-台車 troli; 料架 rak material; U型架 rak berbentuk U; 套環 / 保護環 Cincin Pelindung; 保護套 selubung pelindung; labels such as "NO Kondom", (Y), (N) stay as printed; 夾靠 dudukan penjepit batang; 鐵屎 / 鐵屑 serpihan besi; 夾點 / 會夾手的地方 titik jepit; 護網 / 護蓋 pelindung mesin; 監視器 CCTV; 電腦手 operator komputer; 線外 di luar lini; 儲運 bagian pergudangan dan transportasi; 廠務 Bagian Umum Pabrik; 安衛 K3; 主管 atasan.
+台車 troli; 料架 rak material; U型架 rak berbentuk U; 套環 / 保護環 Cincin Pelindung; 保護套 selubung pelindung; labels such as "NO Kondom", (Y), (N) stay as printed; 夾靠 dudukan penjepit batang; 鐵屎 / 鐵屑 serpihan besi; 夾點 / 會夾手的地方 titik jepit; 護網 / 護蓋 pelindung mesin; 監視器 CCTV; 電腦手 operator komputer; 線外 di luar lini; 儲運 bagian pergudangan dan transportasi; 廠務 Bagian Umum Pabrik; 修護 bagian maintenance (the unit that repairs the plant's machines); 安衛 K3; 主管 atasan.
 </word_senses>"""
 
 _ZH_ID_STYLE = """<indonesian_style>
@@ -205,8 +205,8 @@ rusak: machine, sensor, door 壞了 / 故障; steel surface 損傷. putus 斷了
 gerinda / grinding 研磨, batu gerinda 砂輪; amplas 砂帶 / 砂紙; poles / polishing 拋光; roda 輪; potong 切斷; kupas / peeling 削皮; cuci 清洗 (steel); dibersihkan 清理; minyak pembersih 清洗劑; cat, kasih warna cat 噴漆; cincin 套環; kondom / selubung on goods 保護套; timbang 秤重; timbangan katrol / gantung 天車電子磅秤; crane / katrol / tian che 天車; angin 風壓 / 空氣; oli 油.
 mikro + size: 分厘卡量的尺寸 - "I5 mikro kecil" = I5 在做的料，尺寸偏小 (never a tiny machine). laser on the line 雷射測徑儀; kotor 髒.
 masuk: kerja 上班; gudang 入庫; mesin 進料; data 進系統. pulang 下班 / 回去; naik 上升 / 上去; turun 下降 / 下來. jalan: mesin 運轉; di jalan 路上.
-lembur 加班; libur 放假 / 休假; cuti 請假 / 特休 (cuti tahunan 特休, cuti sakit 病假); izin 請假 / 報備; ganti 換 (ganti / tukar shift 換班); shift (sip, sif) pagi 早班, siang / tengah 中班, malam 夜班; orang malam 夜班的人; gajian 發薪水; asrama, mess 宿舍; kartu makan 餐卡; berobat 看醫生.
-People: Pak, Bos, Bu, Mas, Mbak, Bang only address someone: leave them out and never guess a title (班長, 老闆, 先生, 大哥); before a name keep just the name, in Latin letters with a capital (andi = Andi). ketua kelas, ketua shift, kepala regu = 班長; atasan 主管; kepala divisi 處長; kepala bagian 股長; QC / QA 品保; K3 安衛; maintenance 修護 (人員); kantor 辦公室.
+lembur 加班; libur 放假 / 休假; cuti 請假 / 特休 (cuti tahunan 特休, cuti sakit 病假); izin 請假 / 報備; ganti 換 (ganti / tukar shift 換班, ganti ID itu 換做那個 ID); shift (sip, sif) pagi 早班, siang / tengah 中班, malam 夜班; orang malam 夜班的人; gajian 發薪水; asrama, mess 宿舍; kartu makan 餐卡; berobat 看醫生.
+People: Pak, Bos, Bu, Mas, Mbak, Bang only address someone: leave them out and never guess a title (班長, 老闆, 先生, 大哥); before a name keep just the name, in Latin letters with a capital (andi = Andi). ketua kelas, ketua shift, kepala regu = 班長; atasan 主管; kepala divisi 處長; kepala bagian 股長; QC / QA 品保; K3 安衛; maintenance, bagian perbaikan 修護 (the unit that repairs machines); kantor 辦公室.
 tolong, minta, mohon 麻煩 / 請; boleh minta ... 可以給我 ... 嗎; maaf 抱歉 (an apology, even with 🙏); siap 好 / 收到; semangat 加油; hati-hati 小心.
 Bosa (plant slang) 設備; no pekerja, no karyawan 工號; tata ulang 重新擺好 / 重新安排; komputer 電腦; kalkulator 計算機; layar 螢幕; HP 手機; tombol 按鈕; kabel 電線; selang 管子; baut 螺絲; kunci L 六角板手; sarung tangan 手套; helm 安全帽; masker 口罩; plastik pembungkus 膠膜; tali baja around a bundle 鋼帶, of a crane 鋼索; peti kayu 木箱.
 </word_senses>"""

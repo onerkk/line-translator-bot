@@ -1,0 +1,51 @@
+{
+ "schema_version": 1,
+ "review_id": "2026-12-27-speed-size-maintenance",
+ "source": "screenshot review by Claude, 研磨C班 12/27 08:14–11:30; meanings confirmed by the owner 2026-12-27",
+ "items": [
+  {
+   "id": "top-speed-and-large-size",
+   "src": "zh",
+   "tgt": "id",
+   "source": "拋光機產量要注意，這兩天452各設備產量都有提升，除了急單外，注意一下優先生產最大限速跟尺寸",
+   "observed": "Perhatikan hasil produksi mesin polishing. Selama 2 hari ini, hasil produksi setiap mesin di stasiun 452 sudah meningkat. Selain work order mendesak, perhatikan juga prioritas produksi berdasarkan batas kecepatan maksimum dan ukuran.",
+   "corrected": "Perhatikan hasil produksi mesin polishing. Selama 2 hari ini, hasil produksi setiap mesin di stasiun 452 sudah meningkat. Selain work order mendesak, jalankan produksi dengan kecepatan maksimum yang diizinkan dan dahulukan ukuran besar.",
+   "category": "other",
+   "reason": "使用者確認：「最大限速」＝用能生產的最快速度跑，「尺寸」＝大尺寸優先生產。原譯「依最大限速和尺寸排優先」看不出要跑多快、先做哪種尺寸。",
+   "glossary": [
+    {
+     "zh": "最大限速",
+     "id": "kecepatan maksimum yang diizinkan",
+     "mode": "soft"
+    }
+   ]
+  },
+  {
+   "id": "maintenance-unit-tomorrow",
+   "src": "zh",
+   "tgt": "id",
+   "source": "明天再請修護處理，積水麻煩下班前清理一下",
+   "observed": "Besok minta bagian perbaikan untuk menanganinya. Tolong bersihkan genangan air sebelum pulang kerja.",
+   "corrected": "Besok saja bagian maintenance akan diminta menanganinya. Genangan airnya tolong dibersihkan sebelum pulang kerja.",
+   "category": "term",
+   "reason": "使用者確認：修護是專門修理公司設備的單位＝bagian maintenance。「明天再」＝明天才處理；沒指名誰去叫，原譯 Besok minta … 會讀成叫對方去找。",
+   "glossary": [
+    {
+     "zh": "修護",
+     "id": "bagian maintenance",
+     "mode": "soft"
+    }
+   ]
+  },
+  {
+   "id": "finish-then-that-id",
+   "src": "id",
+   "tgt": "zh",
+   "source": "Nanti kalau sudah habis saya ganti ID itu.",
+   "observed": "等一下做完了，我就換做那個 ID。",
+   "corrected": "等做完，我再做那個 ID。",
+   "category": "tone",
+   "reason": "使用者確認：「等做完再做那個 ID」。nanti kalau A, B＝等 A 再 B；「等一下做完了」會看成「等一下，做完了」。"
+  }
+ ]
+}

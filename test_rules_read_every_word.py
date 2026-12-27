@@ -251,6 +251,9 @@ LESSONS_IN_THE_HANDBOOK = {
     "department-as-subject": "拋光也先做 = Bagian polishing juga",
     "ppe-photo-who-wears": "要 X 後面再 X = kalau mau X",
     "customer-return-subject": "退貨 (回來) = pelanggan ... mengembalikan barang",
+    "top-speed-and-large-size": "dengan kecepatan maksimum yang diizinkan dan dahulukan ukuran besar",
+    "maintenance-unit-tomorrow": "修護 bagian maintenance",
+    "finish-then-that-id": "nanti kalau A, B = 等 A 再 B",
 }
 
 
@@ -270,13 +273,30 @@ def test_every_confirmed_lesson_without_a_trigger_is_in_the_handbook():
 def test_what_real_group_messages_of_20261227_taught_is_in_the_handbook():
     zh_id = app.plant_handbook.build_handbook("zh", "id", app.GLOSSARY_LOOKUP)
     id_zh = app.plant_handbook.build_handbook("id", "zh", app.GLOSSARY_LOOKUP)
-    # 「優先生產最大限速跟尺寸」 went out as "prioritas berdasarkan batas kecepatan maksimum dan ukuran".
-    assert "batas kecepatan tertinggi dan ukuran terbesar" in zh_id
+    # 「優先生產最大限速跟尺寸」 is run as fast as allowed, large sizes first; the first fix read 限速 as a kind of steel.
+    assert "dengan kecepatan maksimum yang diizinkan dan dahulukan ukuran besar" in zh_id and "batas kecepatan" not in zh_id
     # 「明天再請修護處理」 read like an order to the operator, and 再 was lost.
     assert "Besok saja bagian maintenance akan diminta menanganinya" in zh_id and "besok saja dikerjakan" in zh_id
     # "Nanti kalau sudah habis" became 「等一下做完了」.
-    assert "nanti kalau A, B = 等 A 再 B" in id_zh and "maintenance 修護" in id_zh
+    assert "nanti kalau A, B = 等 A 再 B" in id_zh and "ganti ID itu 換做那個 ID" in id_zh
+    assert "修護 bagian maintenance" in zh_id and "maintenance, bagian perbaikan 修護" in id_zh
     assert "a picture, not words" in zh_id and "a picture, not words" in id_zh
+
+
+def test_a_card_is_only_attached_to_a_message_it_is_about():
+    def cards(text, src, tgt):
+        return {card["id"] for card in app._FACTORY_KNOWLEDGE_STORE.retrieve(text, src, tgt)}
+
+    # 急單 + 設備 + 優先 occur together in any production notice. On 2026-12-27 that brought four notes
+    # about stopped machines and rising stock along, and marked the right answer as faulty.
+    priority = "operational_priority_runtime_inventory_accountability"
+    assert priority in cards("急單優先處理，該開的設備不要隨便停機，庫存不要暴增，這樣上面也沒話可說。", "zh", "id")
+    assert priority not in cards("這兩天452各設備產量都有提升，除了急單外，注意一下優先生產最大限速跟尺寸", "zh", "id")
+    # "barang" + "tidak" was enough: one Indonesian message in thirteen carried it.
+    steel = "review_2026-11-05-grinding-time-roundness_barang-sebagian-hitam"
+    assert steel in cards("Barang sebagian hitam tidak bulat", "id", "zh")
+    for text in ("Tidak ada material yang bisa dikemas", "Kode batang tidak tercetak pada TAG pertama"):
+        assert steel not in cards(text, "id", "zh")
 
 
 def test_exam_references_follow_the_owner_rules():
