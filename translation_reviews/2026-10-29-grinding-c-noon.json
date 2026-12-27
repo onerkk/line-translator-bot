@@ -19,7 +19,7 @@
    "tgt": "id",
    "source": "表格內453那兩把先不管，研磨目前生產我昨天通知的尺寸就好，30.2、24.5、40.2這三種不能停機，下午 @伊努滿 Sumertha 提早下班，@Hasim 有急單的設備幫忙接著生產，其他不趕出貨的尺寸四點後可以先停機。",
    "observed": "Untuk sementara abaikan 2 bundel di 453 dalam tabel. Bagian grinding saat ini cukup memproduksi ukuran yang saya beri tahu kemarin. Produksi ketiga ukuran 30.2、24.5、40.2 tidak boleh dihentikan. Siang/sore ini @伊努滿 Sumertha selesai shift lebih awal. @Hasim tolong lanjutkan produksi pada mesin yang mengerjakan work order mendesak. Mesin untuk ukuran lain yang pengirimannya tidak mendesak boleh dihentikan setelah pukul 4.",
-   "corrected": "Untuk sementara abaikan 2 bundel di 453 dalam tabel. Bagian grinding saat ini cukup memproduksi ukuran yang saya beri tahu kemarin. Produksi ketiga ukuran 30.2、24.5、40.2 tidak boleh dihentikan. Sore ini @伊努滿 Sumertha pulang lebih awal. @Hasim tolong lanjutkan produksi pada mesin yang mengerjakan work order mendesak. Mesin untuk ukuran lain yang pengirimannya tidak mendesak boleh dihentikan setelah pukul 4.",
+   "corrected": "Untuk sementara abaikan 2 bundel di 453 dalam tabel. Bagian grinding saat ini cukup memproduksi ukuran yang saya beri tahu kemarin. Produksi ketiga ukuran 30.2, 24.5, 40.2 tidak boleh dihentikan. Sore ini @伊努滿 Sumertha pulang lebih awal. @Hasim tolong lanjutkan produksi pada mesin yang mengerjakan work order mendesak. Mesin untuk ukuran lain yang pengirimannya tidak mendesak boleh dihentikan setelah pukul 4.",
    "category": "tone",
    "reason": "「下午」被譯成兩個選項並列的 Siang/sore，像翻譯沒拿定主意。沒有具體時間的「下午」用 sore；「提早下班」口語是 pulang lebih awal。",
    "rule": {

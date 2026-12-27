@@ -23,7 +23,7 @@ from typing import Any, Iterable, Mapping, Sequence
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
-TRANSLATION_EXTRAS_VERSION = "2026-10-29.1-author-emoji-kept"
+TRANSLATION_EXTRAS_VERSION = "2026-12-27.1-reader-punctuation"
 
 
 
@@ -479,6 +479,47 @@ def restore_source_emoji(source: str, translation: str) -> str:
     if not missing:
         return translation
     return translation.rstrip() + " " + "".join(missing)
+
+
+_CJK = "\u3400-\u9fff"
+_WIDE_TO_LATIN = str.maketrans({"、": ",", "，": ",", "。": ".", "；": ";", "：": ":", "！": "!", "？": "?"})
+_LATIN_TO_WIDE = str.maketrans({",": "，", ";": "；", ":": "：", "!": "！", "?": "？"})
+_WIDE_LIST_RE = re.compile(r"(?m)^([ \t]*\d{1,2})、[ \t]*")
+_WIDE_MARK_RE = re.compile(r"[ \t]*([、，。；：！？]+)[ \t]*(?=(\S?))")
+_WIDE_BRACKET_RE = re.compile(rf"[ \t]*（([^（）{_CJK}\n]*)）[ \t]*(?=(\S?))")
+_LATIN_MARK_RE = re.compile(rf"(?<=[{_CJK}）」])[ \t]*([,;:!?])(?:[ \t]+|(?![,;:!?/\\)]))|[ \t]*([,;:!?])[ \t]*(?=[{_CJK}（「])")
+_LATIN_STOP_RE = re.compile(rf"(?<=[{_CJK}）」])\.(?=\s|$)")
+_NO_SPACE_BEFORE = frozenset(",.;:!?)]}\"'”’、，。；：！？）")
+
+
+def reader_punctuation(text: str, target: str, names: Iterable[str] = ()) -> str:
+    """The punctuation marks of the reader's language, whatever the model copied.
+
+    On 2026-12-27 an Indonesian translation listed the customers as 「宏泰、KOMEX。」: a line that
+    is all names was copied with its Chinese marks. Names keep their own marks.
+    """
+    kept = sorted({name for name in names if name}, key=len, reverse=True)
+    if kept:
+        parts = re.split("(" + "|".join(map(re.escape, kept)) + ")", text)
+        if len(parts) > 1:
+            return "".join(part if index % 2 else reader_punctuation(part, target) for index, part in enumerate(parts))
+    language = str(target or "").lower().replace("_", "-").split("-")[0]
+    if language == "ja":
+        return text
+    if language == "zh":
+        text = _LATIN_MARK_RE.sub(lambda mark: (mark[1] or mark[2]).translate(_LATIN_TO_WIDE), text)
+        return _LATIN_STOP_RE.sub("。", text)
+
+    def latin(match):
+        following = match[2]
+        if match[1] in "：，" and match.string[:match.start()][-1:].isdigit() and following.isdigit():
+            return match[0].strip().translate(_WIDE_TO_LATIN) if match[1] == "：" else match[0]
+        return match[1].translate(_WIDE_TO_LATIN) + (" " if following and following not in _NO_SPACE_BEFORE else "")
+
+    text = _WIDE_MARK_RE.sub(latin, _WIDE_LIST_RE.sub(r"\1. ", text))
+    return _WIDE_BRACKET_RE.sub(lambda part: (" " if part.start() and part.string[part.start() - 1] != "\n" else "")
+                                + "(" + part[1].strip() + ")"
+                                + (" " if part[2] and part[2] not in _NO_SPACE_BEFORE else ""), text)
 
 
 def _strip_flag_emoji(text: str) -> str:

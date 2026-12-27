@@ -155,6 +155,7 @@ import factory_record_contract
 import line_command_catalog
 import line_card_design
 import line_chat_cards
+import line_emoji
 import conversation_context
 import media_context_evidence
 import translation_mentions
@@ -250,7 +251,7 @@ _ZIP_UPDATE_LOCK = threading.Lock()
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-VERSION = "v3.61.1-lessons-become-rules-2026-12-26"
+VERSION = "v3.61.2-pictures-are-not-words-2026-12-27"
 
 # v3.9.57: 啟動時偵測 gunicorn worker 數量,非 1 就警告
 # multi-worker 是群組漏顯示/設定不同步/費用偏低的根因
@@ -499,7 +500,7 @@ logger.info(
 # the reason an app-only upload could start successfully and then fail on the
 # first translation with AttributeError.  Fail during deploy instead of charging
 # for a request and discovering the mismatch inside the LINE webhook.
-_EXPECTED_TRANSLATION_EXTRAS_VERSION = "2026-10-29.1-author-emoji-kept"
+_EXPECTED_TRANSLATION_EXTRAS_VERSION = "2026-12-27.1-reader-punctuation"
 _EXPECTED_PROMPT_OPTIMIZER_VERSION = "2026-12-26.1-cache-boundary-only"
 _required_translation_extra_functions = (
     "analyze_message_tone",
@@ -16295,6 +16296,8 @@ def translate(text, src, tgt):
             # The author's own emoji belong to the message (the prompt asks
             # the model to keep them; this makes it hold every time).
             cleaned = translation_extras_module.restore_source_emoji(text, cleaned)
+            cleaned = translation_extras_module.reader_punctuation(
+                cleaned, tgt, [*(getattr(_tl, "line_mentions", None) or []), *extract_mentions(text)])
         except Exception:
             pass
         if str(tgt or "").lower().startswith("id"):
@@ -19666,7 +19669,9 @@ def handle_message(event):
                        getattr(event.message, 'id', None))
         return
     
-    text = line_command_catalog.normalize_command(event.message.text.strip())
+    # LINE's own emoji arrive as words, "(jempol)"; only what the author typed counts.
+    typed = line_emoji.mark(event.message)
+    text = line_command_catalog.normalize_command(line_emoji.drop(typed).strip())
     if factory_hub and factory_hub.command(event):
         return
     # v3.9.56: 全面短文翻譯 — 改用 has_translatable_content,
@@ -19993,8 +19998,9 @@ def handle_message(event):
         # DM translation: mentions are removed only from language detection.
         # The normalized original text is translated so identity labels survive.
         text, _dm_line_mentions = normalize_line_mentions(
-            text, event.message, None
+            typed, event.message, None
         )
+        text = line_emoji.drop(text).strip()
         text_clean = strip_mentions_for_detect(text, _dm_line_mentions).strip()
         # v3.9.56: 全面短文翻譯 — 放行單字內容
         if not has_translatable_content(text_clean):
@@ -20281,11 +20287,14 @@ def handle_message(event):
     # Normalize LINE mention spans first.  This also repairs a malformed @()
     # shell from webhook metadata when the mentionee userId can be resolved, and
     # recognizes pasted/plain-text forms such as @(杰弗).
-    text, line_mentions = normalize_line_mentions(text, event.message, group_id)
+    # LINE's positions count from the start of the message as it was sent.
+    text, line_mentions = normalize_line_mentions(typed, event.message, group_id)
+    text = line_emoji.drop(text).strip()
 
     # v3.17 根治：只有 @mention / 人名點名的訊息不送翻譯。
     # 實際案例：@小麥（研磨股班長） 君立。
-    if is_mention_only_or_name_call(text, line_mentions, group_id):
+    if (is_mention_only_or_name_call(text, line_mentions, group_id)
+            or line_emoji.names_only(strip_mentions_for_detect(text, line_mentions))):
         logger.info("[mention-guard] skip name-call message group=%s text=%r",
                     group_id, text[:80])
         return

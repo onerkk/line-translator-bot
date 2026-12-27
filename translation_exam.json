@@ -1,5 +1,5 @@
 {
- "version": "2026-12-26.4",
+ "version": "2026-12-27.1",
  "about": "Everyday messages written for testing. No sentence rule, glossary row or correction may be added from this file; it measures what the system does with messages it has never seen. Names are invented. References follow the owner's rules: no crane unless the Chinese names it, and address words (pak, bos, mas) are left out. An item that has guided a fix is retired and replaced by a new sentence of the same kind (x023, x034, x046, x057, x031, x102 on 2026-12-26).",
  "items": [
   {
@@ -1575,7 +1575,7 @@
    "src": "id",
    "tgt": "zh",
    "source": "Izin lapor pak. Tadi malam jam 2 lewat 15 mesin I9 berhenti sendiri, di layar muncul error 37. Sudah saya matikan dan nyalakan lagi dua kali, tetap tidak mau jalan. Bundel yang sedang dikerjakan baru selesai 12 batang, sisanya 26 batang saya taruh di rak samping mesin. Maintenance bilang harus tunggu suku cadang, paling cepat besok sore.",
-   "reference": "跟您報告一下。昨晚凌晨 2 點 15 分 I9 機台自己停了，螢幕出現錯誤 37。我關機再開了兩次，還是不會動。正在做的那捆才完成 12 支，剩下的 26 支我放在機台旁邊的料架上。保養說要等零件，最快明天傍晚。"
+   "reference": "跟您報告一下。昨晚凌晨 2 點 15 分 I9 機台自己停了，螢幕出現錯誤 37。我關機再開了兩次，還是不會動。正在做的那捆才完成 12 支，剩下的 26 支我放在機台旁邊的料架上。修護說要等零件，最快明天傍晚。"
   },
   {
    "id": "x232",
@@ -1660,6 +1660,55 @@
    "tgt": "id",
    "source": "這批是要送桃園的，不要跟高雄的放在一起",
    "reference": "Batch ini untuk dikirim ke Taoyuan, jangan ditaruh bersama yang ke Kaohsiung."
+  },
+  {
+   "id": "x244",
+   "src": "zh",
+   "tgt": "id",
+   "source": "今天先包最長跟最重的，短的留給夜班",
+   "reference": "Hari ini kemas dulu yang paling panjang dan paling berat, yang pendek sisakan untuk shift malam."
+  },
+  {
+   "id": "x245",
+   "src": "zh",
+   "tgt": "id",
+   "source": "今晚要出貨的客戶：宏泰、KOMEX、信元。",
+   "reference": "Pelanggan yang barangnya dikirim malam ini: 宏泰, KOMEX, 信元."
+  },
+  {
+   "id": "x246",
+   "src": "id",
+   "tgt": "zh",
+   "source": "Nanti kalau mesinnya sudah dingin saya bersihkan",
+   "reference": "等機台冷了，我再清理。"
+  },
+  {
+   "id": "x247",
+   "src": "id",
+   "tgt": "zh",
+   "source": "oke siap (jempol)",
+   "reference": "好的，收到。"
+  },
+  {
+   "id": "x248",
+   "src": "id",
+   "tgt": "zh",
+   "source": "Maintenance belum datang, mesinnya masih mati",
+   "reference": "修護還沒來，機台還停著。"
+  },
+  {
+   "id": "x249",
+   "src": "zh",
+   "tgt": "id",
+   "source": "這條砂帶先用到下班，後天再換新的",
+   "reference": "Sabuk amplas ini dipakai dulu sampai pulang kerja, lusa saja diganti yang baru."
+  },
+  {
+   "id": "x250",
+   "src": "zh",
+   "tgt": "id",
+   "source": "燈壞了，下禮拜再請廠務來換",
+   "reference": "Lampunya rusak, minggu depan saja Bagian Umum Pabrik akan diminta datang menggantinya."
   }
  ]
 }

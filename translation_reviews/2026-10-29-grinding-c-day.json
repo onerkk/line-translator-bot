@@ -171,7 +171,7 @@
    "tgt": "id",
    "source": "下午還會有急單過來再麻煩注意一下。\nCOGNE CELIK、YOSHU、大順。\n\n大部分急單HAKUDO、COGNE KR、HUA、HWA、YOUNG DONG、QPLUS、SAMWON、ABE等外銷單都集中在30、31，有看到備註急單也可以順著包下去。",
    "observed": "Sore nanti masih akan ada work order mendesak yang masuk. Mohon diperhatikan.\nCOGNE CELIK、YOSHU、大順。\n\nSebagian besar work order mendesak HAKUDO、COGNE KR、HUA、HWA、YOUNG DONG、QPLUS、SAMWON、ABE dan pesanan ekspor lainnya terpusat di 30 dan 31. Jika melihat catatan “work order mendesak”, kalian juga bisa lanjutkan pengemasannya.",
-   "corrected": "Sore nanti masih akan ada work order mendesak yang masuk, mohon diperhatikan.\nCOGNE CELIK、YOSHU、大順。\n\nSebagian besar work order mendesak, seperti pesanan ekspor HAKUDO、COGNE KR、HUA、HWA、YOUNG DONG、QPLUS、SAMWON、ABE, terpusat pada tanggal 30 dan 31. Kalau melihat work order mendesak (sesuai catatan), boleh sekalian dikemas.",
+   "corrected": "Sore nanti masih akan ada work order mendesak yang masuk, mohon diperhatikan.\nCOGNE CELIK, YOSHU, 大順.\n\nSebagian besar work order mendesak, seperti pesanan ekspor HAKUDO, COGNE KR, HUA, HWA, YOUNG DONG, QPLUS, SAMWON, ABE, terpusat pada tanggal 30 dan 31. Kalau melihat work order mendesak (sesuai catatan), boleh sekalian dikemas.",
    "category": "number_unit",
    "reason": "老闆確認：30、31 是日期 10/30、10/31（群組公告同一件事）。原譯 terpusat di 30 dan 31 看不出是日期。",
    "rule": {

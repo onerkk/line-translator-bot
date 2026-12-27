@@ -267,6 +267,18 @@ def test_every_confirmed_lesson_without_a_trigger_is_in_the_handbook():
     assert "(inspeksi)" not in pages                                   # An explanation nobody wrote.
 
 
+def test_what_real_group_messages_of_20261227_taught_is_in_the_handbook():
+    zh_id = app.plant_handbook.build_handbook("zh", "id", app.GLOSSARY_LOOKUP)
+    id_zh = app.plant_handbook.build_handbook("id", "zh", app.GLOSSARY_LOOKUP)
+    # 「優先生產最大限速跟尺寸」 went out as "prioritas berdasarkan batas kecepatan maksimum dan ukuran".
+    assert "batas kecepatan tertinggi dan ukuran terbesar" in zh_id
+    # 「明天再請修護處理」 read like an order to the operator, and 再 was lost.
+    assert "Besok saja bagian maintenance akan diminta menanganinya" in zh_id and "besok saja dikerjakan" in zh_id
+    # "Nanti kalau sudah habis" became 「等一下做完了」.
+    assert "nanti kalau A, B = 等 A 再 B" in id_zh and "maintenance 修護" in id_zh
+    assert "a picture, not words" in zh_id and "a picture, not words" in id_zh
+
+
 def test_exam_references_follow_the_owner_rules():
     items = json.loads((ROOT / "translation_exam.json").read_text(encoding="utf-8"))["items"]
     for item in items:

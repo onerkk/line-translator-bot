@@ -35,7 +35,7 @@ from pathlib import Path
 import re
 from typing import Iterable, Mapping, Sequence, Tuple
 
-HANDBOOK_BUILD_ID = "2026-12-26.4-every-confirmed-lesson"
+HANDBOOK_BUILD_ID = "2026-12-27.1-a-property-means-its-steel"
 _ROOT = Path(__file__).resolve().parent
 
 # --------------------------------------------------------------------------
@@ -46,7 +46,8 @@ _COPY_RULES = (
     "- Copy exactly, never translate or drop: @mentions, __MENTION_0__ style tokens, [Person1] / [Customer1] / "
     "[Name1] style tokens (a colleague's or a customer's name: use it as the subject, object or owner it is in the "
     "source), IDs, codes, numbers, units, dates and customer names in any script.\n"
-    "- Keep every line break, blank line, list mark and emoji. Never add an emoji, a heading or a sentence.\n"
+    "- Keep every line break, blank line, list mark and emoji. Never add an emoji, a heading or a sentence. A LINE emoji "
+    "may arrive as its name in parentheses, such as (jempol), (讚) or (moon smile): a picture, not words, so leave it out.\n"
     "- <context>, <terms>, <notes> and <similar_messages> only help you understand. Never translate them, and never "
     "carry their names, numbers or requests into the answer.\n"
 )
@@ -74,9 +75,9 @@ _ZH_ID_OUTPUT = ("<output_rules>\n"
 _ZH_ID_READING = """<how_to_read>
 Do this silently before writing:
 1. Read the whole message, then take it clause by clause: who acts, what action, on what, where, when, and the force of the clause - report (sudah / sedang / belum), request, order, prohibition, question, complaint or warning. Keep that force. A report or a list of findings never becomes an order; "if" never becomes a fact, a fact never becomes "if". A later clause may limit an earlier one.
-2. Chinese leaves out subjects and objects. Take them from the message or <context>. If they stay unclear, stay neutral (yang ini, materialnya, passive). Never invent a person, machine, cause, deadline or punishment.
+2. Chinese leaves out subjects and objects. Take them from the message or <context>. If they stay unclear, stay neutral (yang ini, materialnya, passive). Never invent a person, machine, cause, deadline or punishment. A property can stand for the steel that has it, and a word before "A 跟 B" covers both: 優先生產最大限速跟尺寸 = dahulukan produksi material dengan batas kecepatan tertinggi dan ukuran terbesar.
 3. Repair typing slips by sound or shape: 在麻煩 / 在被 = 再, 因該 = 應該, 以經 = 已經, 確任 = 確認.
-4. Small words carry the meaning: 也 juga, 只 hanya, 才 baru, 還 masih, 又 / 再 lagi, 先 dulu, 都 semua, 除了 selain, 除非 kecuali, 大概 / 左右 sekitar, 至少 minimal, 最多 maksimal, 差點 hampir, 順便 sekalian, 不用 tidak perlu, 不要 / 別 / 母湯 jangan, 感溫 / 感恩 terima kasih, 沒 tidak, 還沒 belum, 不擋 tidak dilarang, 要不要 (friendly) bagaimana kalau.
+4. Small words carry the meaning: 也 juga, 只 hanya, 才 baru, 還 masih, 又 / 再 (再 ... 一次) lagi, but a later time or a finished step + 再 = saja / baru (明天再弄 besok saja dikerjakan, 洗完再送 dicuci dulu baru dikirim), 先 dulu, 都 semua, 除了 selain, 除非 kecuali, 大概 / 左右 sekitar, 至少 minimal, 最多 maksimal, 差點 hampir, 順便 sekalian, 不用 tidak perlu, 不要 / 別 / 母湯 jangan, 感溫 / 感恩 terima kasih, 沒 tidak, 還沒 belum, 不擋 tidak dilarang, 要不要 (friendly) bagaimana kalau.
 5. Compare your answer with the source once more: every clause, number, name and negation is there, nothing was added.
 </how_to_read>"""
 
@@ -111,7 +112,7 @@ These are the plant's meanings, for sentences about steel, stock, production and
 維護 a data field = isi / perbarui data; a machine = perawatan. 調機 menyetel mesin. 改善 = perbaikan kondisi di lapangan (改善好的照片 = foto setelah diperbaiki, not photo editing).
 注意(一下): when a boss, visitor or camera may be watching = tetap waspada dan jaga sikap kerja; otherwise mohon diperhatikan. A person who should 閃一下 = menghindar / minggir.
 反應 / 反映 by a person = laporkan, sampaikan. 檢討, 追, 盯, 唸 without a subject = pihak atasan does it (a report, not an order). 被唸 ditegur; 被釘很緊 diawasi ketat; 被抓到 ketahuan; 記過 / 記點 dicatat pelanggarannya; 累犯 / 再犯 mengulangi pelanggaran; 列管 masuk daftar pengawasan; 績效獎金 bonus kinerja; 自首無罪 kalau lapor sendiri tidak akan dipermasalahkan.
-要 X 後面再 X = kalau mau X, nanti saja. 麻煩, 再麻煩, 幫忙, 請 before a request = tolong / mohon bantu; this 再 is politeness, not lagi. (某人 / 公司)請客, 請的 = ditraktir / dibayari.
+要 X 後面再 X = kalau mau X, nanti saja. 麻煩, 再麻煩, 幫忙, 請 before a request = tolong / mohon bantu; this 再 is politeness, not lagi. (某人 / 公司)請客, 請的 = ditraktir / dibayari. 請 + another department when nobody is told to call them is a plan, not an order to the reader: 明天再請修護處理 = Besok saja bagian maintenance akan diminta menanganinya.
 "有 ... 的狀況, 再麻煩 ..." = kalau ada ..., tolong ...
 工單 work order; 工單插好 selipkan kertas work order ke bundel; 取下工單 lepas lembar work order; 沒人接(手 / 班) tidak ada operator yang menggantikan; 備註急單 work order mendesak (sesuai catatan). TAG / 掛牌 / 吊牌 = TAG; 塑膠牌 tag plastik; 上鎖掛牌 (repair) = kunci dan pasang tanda peringatan (LOTO); 補印 cetak ulang; 貼反 tertempel terbalik.
 Process words (研磨 grinding, 削皮 peeling, 拋光 polishing, 倒角 chamfer, 清洗 cuci) are a process when done to steel (要研磨 = perlu digerinda), a place when steel is sent there (送研磨 = kirim ke stasiun grinding), and people when they are told to act (拋光也先做 = Bagian polishing juga ...).
@@ -184,7 +185,7 @@ _ID_ZH_READING = """<how_to_read>
 Do this silently before writing:
 1. Read the whole message and find: who, what action, on what, where, when, and the force - report, request, question, complaint, apology, thanks. Keep that force; a question stays a question even without "?".
 2. Expand chat spelling: gk ga gak nggak ndak tdk = tidak; blm blom = belum; udh udah sdh dah = sudah; yg = yang; dgn = dengan; krn karna = karena; klo kalo = kalau; jgn = jangan; tlg = tolong; bs = bisa; hrs = harus; lg = lagi; skrg = sekarang; bsk = besok; kmrn = kemarin; brp = berapa; gmn = bagaimana; knp = kenapa; dmn = di mana; msh = masih; smp sampe = sampai; aja = saja; org = orang; brg = barang; bhn = bahan; msn = mesin; mlm = malam; dlu = dulu; jg = juga; tp = tapi; dr = dari; pke = pakai; mksh = terima kasih; gpp = tidak apa-apa. Read other typos by sound (bayak = banyak, ujing = ujung, malem = malam, kerja in = kerjakan).
-3. Negation and tense: tidak + verb = 沒 / 不; tidak bisa 沒辦法 / 不能; tidak boleh 不可以; tidak usah 不用; belum 還沒; sudah 已經 ... 了; jangan 不要; bukan 不是; hampir 差點 / 快要; masih 還; baru 剛 / 才; mau 要 / 想 / 快要; lagi before a verb 正在, after it 再 / 又; saja 就好; kok 怎麼; kan 不是 ... 嗎; ya / dong / nih / sih / lho are tone only.
+3. Negation and tense: tidak + verb = 沒 / 不; tidak bisa 沒辦法 / 不能; tidak boleh 不可以; tidak usah 不用; belum 還沒; sudah 已經 ... 了; jangan 不要; bukan 不是; hampir 差點 / 快要; masih 還; baru 剛 / 才; mau 要 / 想 / 快要; lagi before a verb 正在, after it 再 / 又; nanti kalau A, B = 等 A 再 B (never 等一下 A); saja 就好; kok 怎麼; kan 不是 ... 嗎; ya / dong / nih / sih / lho are tone only.
 4. The writer often omits "I". In a report the doer is usually the writer; if a clause names nobody, keep it neutral instead of accusing someone.
 5. Compare with the source once more: every clause, number, name and negation is there, nothing was added.
 </how_to_read>"""
@@ -205,7 +206,7 @@ gerinda / grinding 研磨, batu gerinda 砂輪; amplas 砂帶 / 砂紙; poles / 
 mikro + size: 分厘卡量的尺寸 - "I5 mikro kecil" = I5 在做的料，尺寸偏小 (never a tiny machine). laser on the line 雷射測徑儀; kotor 髒.
 masuk: kerja 上班; gudang 入庫; mesin 進料; data 進系統. pulang 下班 / 回去; naik 上升 / 上去; turun 下降 / 下來. jalan: mesin 運轉; di jalan 路上.
 lembur 加班; libur 放假 / 休假; cuti 請假 / 特休 (cuti tahunan 特休, cuti sakit 病假); izin 請假 / 報備; ganti 換 (ganti / tukar shift 換班); shift (sip, sif) pagi 早班, siang / tengah 中班, malam 夜班; orang malam 夜班的人; gajian 發薪水; asrama, mess 宿舍; kartu makan 餐卡; berobat 看醫生.
-People: Pak, Bos, Bu, Mas, Mbak, Bang only address someone: leave them out and never guess a title (班長, 老闆, 先生, 大哥); before a name keep just the name, in Latin letters with a capital (andi = Andi). ketua kelas, ketua shift, kepala regu = 班長; atasan 主管; kepala divisi 處長; kepala bagian 股長; QC / QA 品保; K3 安衛; maintenance 保養 (人員); kantor 辦公室.
+People: Pak, Bos, Bu, Mas, Mbak, Bang only address someone: leave them out and never guess a title (班長, 老闆, 先生, 大哥); before a name keep just the name, in Latin letters with a capital (andi = Andi). ketua kelas, ketua shift, kepala regu = 班長; atasan 主管; kepala divisi 處長; kepala bagian 股長; QC / QA 品保; K3 安衛; maintenance 修護 (人員); kantor 辦公室.
 tolong, minta, mohon 麻煩 / 請; boleh minta ... 可以給我 ... 嗎; maaf 抱歉 (an apology, even with 🙏); siap 好 / 收到; semangat 加油; hati-hati 小心.
 Bosa (plant slang) 設備; no pekerja, no karyawan 工號; tata ulang 重新擺好 / 重新安排; komputer 電腦; kalkulator 計算機; layar 螢幕; HP 手機; tombol 按鈕; kabel 電線; selang 管子; baut 螺絲; kunci L 六角板手; sarung tangan 手套; helm 安全帽; masker 口罩; plastik pembungkus 膠膜; tali baja around a bundle 鋼帶, of a crane 鋼索; peti kayu 木箱.
 </word_senses>"""
