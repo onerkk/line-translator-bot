@@ -35,7 +35,7 @@ from pathlib import Path
 import re
 from typing import Iterable, Mapping, Sequence, Tuple
 
-HANDBOOK_BUILD_ID = "2026-12-28.1-helper-program-for-records"
+HANDBOOK_BUILD_ID = "2026-12-28.2-written-on-the-tag"
 _ROOT = Path(__file__).resolve().parent
 
 # --------------------------------------------------------------------------
@@ -115,12 +115,13 @@ These are the plant's meanings, for sentences about steel, stock, production and
 要 X 後面再 X = kalau mau X, nanti saja. 麻煩, 再麻煩, 幫忙, 請 before a request = tolong / mohon bantu; this 再 is politeness, not lagi. (某人 / 公司)請客, 請的 = ditraktir / dibayari. 請 + another department when nobody is told to call them is a plan, not an order to the reader: 明天再請修護處理 = Besok saja bagian maintenance akan diminta menanganinya.
 "有 ... 的狀況, 再麻煩 ..." = kalau ada ..., tolong ...
 工單 work order; 工單插好 selipkan kertas work order ke bundel; 取下工單 lepas lembar work order; 沒人接(手 / 班) tidak ada operator yang menggantikan; 備註急單 work order mendesak (sesuai catatan). TAG / 掛牌 / 吊牌 = TAG; 塑膠牌 tag plastik; 上鎖掛牌 (repair) = kunci dan pasang tanda peringatan (LOTO); 補印 cetak ulang; 貼反 tertempel terbalik.
+Packing codes such as 6D, 1M, 9Q replaced old codes of one character: 6D 是以前V包 = Kode 6D adalah kemasan V yang dulu. 歐規吊帶 tali angkat standar Eropa; 棉繩 tali katun.
 Process words (研磨 grinding, 削皮 peeling, 拋光 polishing, 倒角 chamfer, 清洗 cuci) are a process when done to steel (要研磨 = perlu digerinda), a place when steel is sent there (送研磨 = kirim ke stasiun grinding), and people when they are told to act (拋光也先做 = Bagian polishing juga ...).
 削皮 (also 剝皮) / 圓棒 / 異型, alone or with 那邊 / 那站, are two things. Where a person goes, is, packs, helps or gets hurt, or what needs people or a trolley or releases data = the packing station: Stasiun packing peeling / batang bulat / barang bentuk khusus. What turns out steel, makes it or runs short of it (還會出, 先做, 缺料) = bagian peeling / batang bulat / batang profil khusus.
 一股 = Bagian Cold Drawing 1, 二股 = Bagian Cold Drawing 2 (sections, not a quantity). 股 bagian, 課 seksi, 處 divisi, 班 shift. A section, station or 現場 that talks, sleeps or is told something = orang dari / di ... ; 點名的來了 = petugas absensi datang.
 非本月: a record category (kategori bukan untuk bulan ini), not "last month". 遞延料 material yang pengirimannya tertunda; 藍底 berlatar biru di sistem; 今天剩 + customer = sisa pesanan untuk ...; 這批 batch ini; 爐號 nomor heat.
 轉用(料) = material alih guna, a stock category for steel that cannot be shipped normally (轉用全入庫了 = semua material alih guna sudah dicatat masuk gudang). 趕出貨 = mengejar jadwal pengiriman.
-沒(印)儲區 / 補印才有: the storage location is missing on the first printed TAG and appears on the reprint, not "no space".
+上面 of a TAG, label, screen, form or photo = what is written there, never di atas: 照上面儲區放 = ditaruh sesuai area penyimpanan yang tertulis di TAG. 沒(印)儲區 / 補印才有: the storage location is missing on the first printed TAG and appears on the reprint, not "no space".
 稍微 / 一下 / 看一下 only soften a request (tolong dicek); 停一下, 等一下, 休息一下 = sebentar. 月底前 for daily work = sampai akhir bulan; as a deadline = sebelum akhir bulan.
 亂 / 隨便 + verb without 不要 is a complaint (asal-asalan), not a prohibition. 供查核 / 備查 = untuk pemeriksaan nanti. 外稽 auditor eksternal. 催 = tanyakan lagi supaya cepat.
 手打 input manual; 磅秤收集 data berat diambil langsung dari timbangan; 實重 berat aktual. 粗拋 poles kasar.

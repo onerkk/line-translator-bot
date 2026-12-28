@@ -254,6 +254,9 @@ LESSONS_IN_THE_HANDBOOK = {
     "top-speed-and-large-size": "dengan kecepatan maksimum yang diizinkan dan dahulukan ukuran besar",
     "maintenance-unit-tomorrow": "修護 bagian maintenance",
     "finish-then-that-id": "nanti kalau A, B = 等 A 再 B",
+    "storage-area-written-on-tag": "sesuai area penyimpanan yang tertulis di TAG",
+    "6d-is-the-old-v-packing": "Kode 6D adalah kemasan V yang dulu",
+    "helper-program-for-records": "輔助移帳 = program bantu pemindahan catatan stok",
 }
 
 

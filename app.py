@@ -251,7 +251,7 @@ _ZIP_UPDATE_LOCK = threading.Lock()
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-VERSION = "v3.61.4-punctuation-beside-names-2026-12-28"
+VERSION = "v3.61.5-confirmed-meanings-2026-12-28"
 
 # v3.9.57: 啟動時偵測 gunicorn worker 數量,非 1 就警告
 # multi-worker 是群組漏顯示/設定不同步/費用偏低的根因
@@ -16101,6 +16101,14 @@ def _translate_paragraphs_separately(text, src, tgt, translate_fn):
 
 
 
+_LINE_OPENING_RE = re.compile(r"(?:\W|\d{1,2}[.)])*")          # Marks, emoji and "1." before the first word.
+
+
+def _group_member_names(group_id):
+    with _state_lock:
+        return list((group_user_names.get(group_id or "") or {}).values())
+
+
 def _normalize_glossary_case(source, translated):
     """Glossary common nouns keep their lowercase form mid-sentence.
 
@@ -16113,6 +16121,7 @@ def _normalize_glossary_case(source, translated):
     if not source or not translated:
         return translated
     result = translated
+    mentions = sorted({*(getattr(_tl, "line_mentions", None) or []), *extract_mentions(source)}, key=len, reverse=True)
     for zh_key, entry in (GLOSSARY_LOOKUP or {}).items():
         if not zh_key or zh_key not in source or not isinstance(entry, dict):
             continue
@@ -16122,9 +16131,13 @@ def _normalize_glossary_case(source, translated):
         pattern = re.compile(r"(?<![\w])" + re.escape(canon) + r"(?![\w])", re.IGNORECASE)
 
         def _fix(match, _canon=canon, _text=result):
-            start = match.start()
-            before = _text[:start].rstrip(" \t\"'(「")
-            sentence_start = (not before) or before.endswith((".", "!", "?", "\n", "。", "！", "？", ":"))
+            before = _text[:match.start()]
+            # "@All Kepala divisi ..." starts a sentence as well; it went out as "@All kepala divisi" (2026-12-28).
+            line = before.rsplit("\n", 1)[-1]
+            for mention in mentions:
+                line = line.replace(mention, " ")
+            sentence_start = (bool(_LINE_OPENING_RE.fullmatch(line))
+                              or before.rstrip(" \t\"'(「").endswith((".", "!", "?", "。", "！", "？", ":")))
             return (_canon[0].upper() + _canon[1:]) if sentence_start else _canon
         result = pattern.sub(_fix, result)
     return result
@@ -16305,6 +16318,13 @@ def translate(text, src, tgt):
                 cleaned = _normalize_glossary_case(text, cleaned)
             except Exception:
                 pass
+        if str(tgt or "").lower()[:2] not in ("zh", "ja"):
+            try:
+                cleaned = line_user_names.with_latin_names(
+                    cleaned, _group_member_names(getattr(_tl, "group_id", "")), CUSTOMER_NAMES,
+                    [*(getattr(_tl, "line_mentions", None) or []), *extract_mentions(text)])
+            except Exception:
+                logger.exception("completing LINE names failed")
         if cleaned and cleaned != result:
             try:
                 _event_log_write("translation_exit_normalized", {

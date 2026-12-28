@@ -1,0 +1,48 @@
+{
+ "schema_version": 1,
+ "review_id": "2026-12-28-tag-area-6d-helper",
+ "source": "screenshot review by Claude, 研磨C班 12/27 12:57, 12/28 11:31 and 14:58; meanings confirmed by the owner 2026-12-28",
+ "items": [
+  {
+   "id": "storage-area-written-on-tag",
+   "src": "zh",
+   "tgt": "id",
+   "source": "這個再注意一下，儲運說一定要照上面儲區放。",
+   "observed": "Tolong perhatikan ini, bagian pergudangan dan transportasi bilang harus ditaruh sesuai area penyimpanan di atas.",
+   "corrected": "Tolong perhatikan lagi yang ini, bagian pergudangan dan transportasi bilang harus ditaruh sesuai area penyimpanan yang tertulis di TAG.",
+   "category": "station_equipment",
+   "reason": "使用者確認：「上面儲區」是 TAG 上印的儲區。原譯 di atas 會被看成位置在上層的儲區。"
+  },
+  {
+   "id": "6d-is-the-old-v-packing",
+   "src": "zh",
+   "tgt": "id",
+   "source": "6D 是以前V包，再注意一下要用歐規吊帶",
+   "observed": "6D sebelumnya dikemas dengan cara V, mohon perhatikan, harus menggunakan sling standar Eropa.",
+   "corrected": "Kode 6D adalah kemasan V yang dulu, mohon diperhatikan, harus menggunakan tali angkat standar Eropa.",
+   "category": "term",
+   "reason": "包裝碼表：6D 的舊碼就是 V，是同一種包裝換了代碼，不是「6D 以前用 V 的方式包」。使用者確認 6D 一律用 2 條歐規吊帶。",
+   "glossary": [
+    {
+     "zh": "歐規吊帶",
+     "id": "tali angkat standar Eropa"
+    }
+   ]
+  },
+  {
+   "id": "helper-program-for-records",
+   "src": "zh",
+   "tgt": "id",
+   "source": "各站沒開輔助移帳時入庫時間再注意，1200～1230用餐後要開始移帳一下。",
+   "corrected": "Kalau stasiun tidak menyalakan program bantu pemindahan catatan stok, mohon perhatikan waktu pencatatan masuk gudang. Setelah makan pukul 12.00～12.30, mulai pindahkan catatan stoknya.",
+   "category": "term",
+   "reason": "使用者確認：「輔助移帳」是他做的自動移出工具（庫存明細），會自己移帳。沒開的站要由人自己注意入庫時間。",
+   "glossary": [
+    {
+     "zh": "輔助移帳",
+     "id": "program bantu pemindahan catatan stok"
+    }
+   ]
+  }
+ ]
+}

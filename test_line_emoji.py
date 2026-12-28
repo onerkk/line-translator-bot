@@ -102,3 +102,47 @@ def test_every_translation_leaves_with_the_readers_punctuation(monkeypatch):
     assert app.translate("客戶：宏泰、KOMEX。", "zh", "id") == "Pelanggan: 宏泰, KOMEX."
     monkeypatch.setattr(app, "_translate_unsanitized", lambda text, src, tgt: "@Budi 、 @Santo makan dulu。")
     assert app.translate("@Budi 、 @Santo 先吃飯。", "zh", "id") == "@Budi, @Santo makan dulu."
+
+
+def test_a_sentence_after_a_mention_starts_with_a_capital(monkeypatch):
+    monkeypatch.setattr(app._tl, "line_mentions", ["@All", "@Budi 阿布"], raising=False)
+    glossary = {"處長": {"idn": "kepala divisi"}, "捆": {"idn": "bundel"}}
+    monkeypatch.setattr(app, "GLOSSARY_LOOKUP", glossary)
+    for sent, shown in (
+            ("@All kepala divisi hari ini datang.", "@All Kepala divisi hari ini datang."),      # As sent on 2026-12-28.
+            ("@All, @Budi 阿布 Kepala Divisi datang.", "@All, @Budi 阿布 Kepala divisi datang."),
+            ("Baik.\n1. kepala divisi datang\n- bundel ini dulu", "Baik.\n1. Kepala divisi datang\n- Bundel ini dulu"),
+            ("Tolong @Budi 阿布 beri tahu Kepala Divisi.", "Tolong @Budi 阿布 beri tahu kepala divisi."),
+            ("3 Bundel belum dikemas.", "3 bundel belum dikemas."),
+            ("@All 3 Bundel belum dikemas.", "@All 3 bundel belum dikemas.")):
+        assert app._normalize_glossary_case("@All @Budi 阿布 處長 捆", sent) == shown
+
+
+def test_a_colleague_is_shown_with_the_half_of_his_name_the_reader_knows(monkeypatch):
+    """Owner, 2026-12-28: a Chinese half typed alone becomes the whole LINE name, "Budi 阿布"."""
+    group = "C" + "4" * 32
+    members = {"U1": "Budi 阿布", "U2": "阿義 Yanto🐯", "U3": "小陳（班長）", "U4": "大明 Rudi", "U5": "阿寶 A1", "U6": "志成 Kevin", "U7": "志成 Tono",
+               "U8": "Cahyo  阿吉"}
+    monkeypatch.setitem(app.group_user_names, group, members)
+    monkeypatch.setattr(app, "CUSTOMER_NAMES", ["大明"])
+    monkeypatch.setattr(app._tl, "group_id", group, raising=False)
+    for answer, shown in (
+            ("@Agus 阿布 kurang enak badan.", "@Agus Budi 阿布 kurang enak badan."),
+            ("阿義 dan 小陳 cuti.", "阿義 Yanto dan 小陳 cuti."),
+            ("@Budi 阿布 tolong cek.", "@Budi 阿布 tolong cek."),       # Already the whole name.
+            ("Budi 阿布 dan 阿義Yanto cuti.", "Budi 阿布 dan 阿義 Yanto cuti."),
+            ("Barang 大明 sudah siap.", "Barang 大明 sudah siap."),     # A customer of the same name.
+            ("志成 dan 阿寶 cuti.", "志成 dan 阿寶 cuti."),             # Two people; no Latin half.
+            ("阿義明 cuti.", "阿義明 cuti.")):                          # Somebody else.
+        monkeypatch.setattr(app, "_translate_unsanitized", lambda text, src, tgt: answer)
+        assert app.translate("今天有人請假", "zh", "id") == shown
+    # A mention is sent letter for letter, or LINE no longer tags the person.
+    monkeypatch.setattr(app._tl, "line_mentions", ["@Cahyo  阿吉"], raising=False)
+    monkeypatch.setattr(app, "_translate_unsanitized", lambda text, src, tgt: "@Cahyo  阿吉 tolong bantu 阿吉.")
+    assert app.translate("@Cahyo  阿吉 幫忙一下", "zh", "id") == "@Cahyo  阿吉 tolong bantu Cahyo 阿吉."
+    monkeypatch.setattr(app._tl, "line_mentions", [], raising=False)
+    monkeypatch.setattr(app, "_translate_unsanitized", lambda text, src, tgt: "阿布今天請假。")
+    assert app.translate("Budi hari ini cuti", "id", "zh") == "阿布今天請假。"
+    monkeypatch.setattr(app._tl, "group_id", "C" + "5" * 32, raising=False)
+    monkeypatch.setattr(app, "_translate_unsanitized", lambda text, src, tgt: "阿布 cuti.")
+    assert app.translate("阿布請假", "zh", "id") == "阿布 cuti."            # Not a member of this group.

@@ -279,7 +279,7 @@ def test_style_buttons_cannot_reintroduce_a_provider_semantic_error():
 
 def test_release_contract_runs_the_new_behavioral_self_test_at_boot():
     app_source = (ROOT / "app.py").read_text(encoding="utf-8")
-    assert 'VERSION = "v3.61.4-punctuation-beside-names-2026-12-28"' in app_source
+    assert 'VERSION = "v3.61.5-confirmed-meanings-2026-12-28"' in app_source
     assert (
         '_EXPECTED_FACTORY_MESSAGE_SEMANTICS_BUILD_ID = '
         '"2026-12-26.1-every-word-explained"'

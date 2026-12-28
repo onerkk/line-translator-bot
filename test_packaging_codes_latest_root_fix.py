@@ -93,8 +93,10 @@ def test_unknown_or_confusable_codes_never_select_partial_matches(code):
 
 
 def test_known_sling_changes_and_unreadable_photo_details_are_not_invented():
-    for code in ("1M", "1O", "9Q", "8Q"):
-        assert "EN1492-1吊帶" in app.handle_pkg_command("/pkg " + code)
+    # 6D (old code V): the owner changed the two cotton ropes to European slings on 2026-12-28.
+    for code in ("1M", "1O", "6D", "V", "9Q", "8Q"):
+        reply = app.handle_pkg_command("/pkg " + code)
+        assert "EN1492-1吊帶" in reply and "固定繩：2條歐規吊帶" in reply and "綁兩條棉繩" not in reply
     assert "未列厚度數值" in app.handle_pkg_command("/pkg 1O")
     assert "內部兩端檔塊" in app.handle_pkg_command("/pkg 7H")
     assert "字樣不清" not in app.handle_pkg_command("/pkg 7H")
