@@ -23,7 +23,7 @@ from typing import Any, Iterable, Mapping, Sequence
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
-TRANSLATION_EXTRAS_VERSION = "2026-12-27.1-reader-punctuation"
+TRANSLATION_EXTRAS_VERSION = "2026-12-28.1-punctuation-beside-names"
 
 
 
@@ -498,14 +498,18 @@ def reader_punctuation(text: str, target: str, names: Iterable[str] = ()) -> str
     On 2026-12-27 an Indonesian translation listed the customers as 「宏泰、KOMEX。」: a line that
     is all names was copied with its Chinese marks. Names keep their own marks.
     """
-    kept = sorted({name for name in names if name}, key=len, reverse=True)
-    if kept:
-        parts = re.split("(" + "|".join(map(re.escape, kept)) + ")", text)
-        if len(parts) > 1:
-            return "".join(part if index % 2 else reader_punctuation(part, target) for index, part in enumerate(parts))
     language = str(target or "").lower().replace("_", "-").split("-")[0]
     if language == "ja":
         return text
+    kept = sorted({name for name in names if name}, key=len, reverse=True)
+    if kept:
+        # One private character stands for each name while the marks around it change. Cutting the
+        # sentence at the names instead lost the space after a mark: "@A,@B" (2026-12-28).
+        found = []
+        hidden = re.sub("|".join(map(re.escape, kept)),
+                        lambda name: found.append(name[0]) or chr(0xF0000 + len(found) - 1), text)
+        shown = reader_punctuation(hidden, target)
+        return re.sub("[\U000F0000-\U000FFFFD]", lambda mark: found[ord(mark[0]) - 0xF0000], shown) if found else shown
     if language == "zh":
         text = _LATIN_MARK_RE.sub(lambda mark: (mark[1] or mark[2]).translate(_LATIN_TO_WIDE), text)
         return _LATIN_STOP_RE.sub("。", text)

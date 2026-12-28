@@ -197,7 +197,7 @@ def test_health_reports_which_handbook_is_live():
     with app.app.test_request_context("/health"):
         report = app.health()      # The route itself; a client would also start the background workers.
     assert report["plant_handbook"] == {"build": plant_handbook.HANDBOOK_BUILD_ID, "fingerprint": plant_handbook.fingerprint(GLOSSARY)}
-    assert report["version"].startswith("v3.61.3") and report["card_design_build"]
+    assert report["version"].startswith("v3.61.4") and report["card_design_build"]
 
 
 def test_exam_is_large_balanced_and_uses_invented_names_only():

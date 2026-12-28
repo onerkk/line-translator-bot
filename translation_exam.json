@@ -1,5 +1,5 @@
 {
- "version": "2026-12-27.2",
+ "version": "2026-12-28.1",
  "about": "Everyday messages written for testing. No sentence rule, glossary row or correction may be added from this file; it measures what the system does with messages it has never seen. Names are invented. References follow the owner's rules: no crane unless the Chinese names it, and address words (pak, bos, mas) are left out. An item that has guided a fix is retired and replaced by a new sentence of the same kind (x023, x034, x046, x057, x031, x102 on 2026-12-26).",
  "items": [
   {
@@ -1723,6 +1723,13 @@
    "tgt": "zh",
    "source": "Kalau yang ini sudah selesai saya ganti ID yang tadi",
    "reference": "等這個做完，我再換做剛剛那個 ID。"
+  },
+  {
+   "id": "x253",
+   "src": "zh",
+   "tgt": "id",
+   "source": "這站的輔助移帳當掉了，先用人工移",
+   "reference": "Program bantu pemindahan catatan stok di stasiun ini macet, pindahkan secara manual dulu."
   }
  ]
 }

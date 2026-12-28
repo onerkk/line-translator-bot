@@ -1,4 +1,6 @@
 """LINE's own emoji are pictures; the bot answered one with 「（讚）」 on 2026-12-27."""
+import itertools
+import re
 from types import SimpleNamespace as NS
 
 import pytest
@@ -78,6 +80,25 @@ def test_a_reader_gets_the_punctuation_of_their_language():
     assert reader_punctuation("了解、どうぞ。", "ja") == "了解、どうぞ。"
 
 
+def test_marks_beside_names_keep_their_space():
+    names = ["@阿明 satu", "@Budi 山", "@阿華（班長）"]
+    # Sent as "@A,@B" on 2026-12-28: the sentence had been cut at the names.
+    assert reader_punctuation("jam makan siang, @阿明 satu 、 @Budi 山 makan dulu", "id", names) == (
+        "jam makan siang, @阿明 satu, @Budi 山 makan dulu")
+    assert reader_punctuation("Punya dia（@阿華（班長））ya", "id", names) == "Punya dia (@阿華（班長）) ya"
+    assert reader_punctuation("@Budi 山,明天早上來", "zh", names) == "@Budi 山，明天早上來"
+    before = ("cek", "宏泰", "316LJ", "7", "(ok)", *names)
+    after = ("cek", "宏泰", "I13", "(ok)", "", "\nlalu", *names)
+    for left, right, mark, gap, space in itertools.product(before, after, "、，。；：！？", ("", " "), ("", " ")):
+        sent = reader_punctuation(left + gap + mark + space + right, "id", names)
+        assert all(name in sent for name in names if name in (left, right)), sent
+        for name in names:
+            sent = sent.replace(name, "N")
+        assert not re.search(r"[、，。；：！？]|[,.;:!?](?=[^\s,.;:!?)])| [,.;:!?]|  ", sent), sent
+
+
 def test_every_translation_leaves_with_the_readers_punctuation(monkeypatch):
     monkeypatch.setattr(app, "_translate_unsanitized", lambda text, src, tgt: "Pelanggan: 宏泰、KOMEX。")
     assert app.translate("客戶：宏泰、KOMEX。", "zh", "id") == "Pelanggan: 宏泰, KOMEX."
+    monkeypatch.setattr(app, "_translate_unsanitized", lambda text, src, tgt: "@Budi 、 @Santo makan dulu。")
+    assert app.translate("@Budi 、 @Santo 先吃飯。", "zh", "id") == "@Budi, @Santo makan dulu."

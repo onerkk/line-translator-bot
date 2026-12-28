@@ -251,7 +251,7 @@ _ZIP_UPDATE_LOCK = threading.Lock()
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-VERSION = "v3.61.3-top-speed-large-size-2026-12-27"
+VERSION = "v3.61.4-punctuation-beside-names-2026-12-28"
 
 # v3.9.57: 啟動時偵測 gunicorn worker 數量,非 1 就警告
 # multi-worker 是群組漏顯示/設定不同步/費用偏低的根因
@@ -500,7 +500,7 @@ logger.info(
 # the reason an app-only upload could start successfully and then fail on the
 # first translation with AttributeError.  Fail during deploy instead of charging
 # for a request and discovering the mismatch inside the LINE webhook.
-_EXPECTED_TRANSLATION_EXTRAS_VERSION = "2026-12-27.1-reader-punctuation"
+_EXPECTED_TRANSLATION_EXTRAS_VERSION = "2026-12-28.1-punctuation-beside-names"
 _EXPECTED_PROMPT_OPTIMIZER_VERSION = "2026-12-26.1-cache-boundary-only"
 _required_translation_extra_functions = (
     "analyze_message_tone",

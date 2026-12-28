@@ -35,7 +35,7 @@ from pathlib import Path
 import re
 from typing import Iterable, Mapping, Sequence, Tuple
 
-HANDBOOK_BUILD_ID = "2026-12-27.2-top-speed-and-large-size"
+HANDBOOK_BUILD_ID = "2026-12-28.1-helper-program-for-records"
 _ROOT = Path(__file__).resolve().parent
 
 # --------------------------------------------------------------------------
@@ -98,7 +98,7 @@ These are the plant's meanings, for sentences about steel, stock, production and
 錯 after a verb: the result is wrong, and a noun after it is the wrong one (送錯站 dikirim ke stasiun yang salah, 放錯格 ditaruh di slot yang salah); 打錯 / key錯 salah diinput, 寫錯 salah ditulis, 貼錯 salah tempel, 拿錯 salah ambil, 看錯 salah lihat.
 放: (1) with 把 / 捆 / 工單 / ID / 資料, or as a bare reply, and no place named = release the data: release data bundel ini; 放了 sudah di-release; 還沒放 belum di-release; 先別放 jangan di-release dulu; 放不過來 tidak bisa di-release. 品保放行, 異常澄清後放行 = disetujui (QA). (2) with a place (放在, 放到, 放旁邊, 放桌上) = taruh; 放不下 / 不能放了 = tidak muat / sudah penuh. (3) 放假 libur, 放心 tenang saja, 放大家回去 semua boleh pulang.
 入: 入, 入到 N, 幫忙入, 先入, 日入庫(量) = catat (pemasukan) masuk gudang. The numbers are tons; write ton even if the Chinese leaves it out. 入到156～160 is a target: catat pemasukan gudang sampai 156–160 ton; with 已 / 目前 / 昨天 it is a result: pemasukan gudang sudah ... ton. 不要入本月 = jangan dicatat untuk bulan ini. Clock hours before 入 (16~20入) = dicatat masuk gudang antara pukul 16.00–20.00. A shift told to 優先入異型棒 packs it first: prioritaskan pengemasan batang profil khusus. 入儲 = masuk ke area penyimpanan. 進得去 / 入料 at a machine = masuk ke mesin.
-帳 by itself: the stock record (catatan stok). 移帳 / 移出 = pindahkan / keluarkan catatannya; 抓帳 / 關帳 = tutup buku; 自動入帳 = pencatatan stok otomatis.
+帳 by itself: the stock record (catatan stok). 移帳 / 移出 = pindahkan / keluarkan catatannya; 輔助移帳 = program bantu pemindahan catatan stok, a program that moves the records by itself (沒開 tidak dinyalakan); 抓帳 / 關帳 = tutup buku; 自動入帳 = pencatatan stok otomatis.
 打: 打長度 / 重量 / 支數 / 尺寸 / 儲區, key = input data di sistem (漏打 lupa diinput); 打鋼種 / 打PMI as a job to do = periksa grade baja dengan PMI (anything 打錯 was keyed wrong); 打卡 absen; 打包 kemas.
 開: 開機 nyalakan mesin; 開三站 / 開兩站 = buka tiga / dua stasiun packing (round, profile, peeling); "E6拋光機王先生開的" = dioperasikan oleh; 開單 buat surat pelanggaran; 開會 rapat.
 把: number / 這 / 那 / 哪 / 每 + 把 = bundel (那把 = bundel itu, not "then"; 上一把 sebelumnya, 下一把 berikutnya, 第三把 bundel ketiga). Elsewhere 把 is only grammar: 480把那捆退回來 = orang 480 mengembalikan bundel itu.
