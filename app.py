@@ -251,7 +251,7 @@ _ZIP_UPDATE_LOCK = threading.Lock()
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-VERSION = "v3.61.5-confirmed-meanings-2026-12-28"
+VERSION = "v3.62.0-only-the-words-in-it-2026-12-30"
 
 # v3.9.57: 啟動時偵測 gunicorn worker 數量,非 1 就警告
 # multi-worker 是群組漏顯示/設定不同步/費用偏低的根因
@@ -2749,8 +2749,11 @@ def _messages_use_factory_model():
     Until 2026-12-26 local rules scored a sentence and sent the easy ones to Luna. Measured on 60
     sentences (/比較 60), the score did not predict where Luna fails: at least 3 wrong of the 22 it
     called easy (bonus「會發」became "if", 「兩雙」was left in Chinese), as often as on the others.
-    One model also needs one stored handbook, and storing it costs more than the messages do, so
-    this is not dearer than the split it replaces.
+    Over both runs of 60 Terra got 8 of 120 wrong, Luna 15.
+
+    Storing the handbook costs more than the messages do. This was not dearer than the split it
+    replaced, but against Luna alone the bill went from US$0.005 to 0.06 a day; since 2026-12-29
+    only the core is stored (plant_handbook.core), which brings it to about 0.02.
     TRANSLATION_RISK_TO_QUALITY=0 is the owner's switch to the cheapest setup: Luna for messages.
     """
     return os.environ.get("TRANSLATION_RISK_TO_QUALITY", "1").strip().lower() in {"1", "true", "on", "yes"}
@@ -11611,7 +11614,7 @@ def _translation_cache_asset_fingerprint():
         "terminology": factory_terminology_module.FACTORY_TERMINOLOGY_BUILD_ID,
         "privacy": translation_privacy_module.PRIVACY_BUILD_ID,
         "learning_policy": al_module.learning_policy.BUILD_ID,
-        "handbook": plant_handbook.fingerprint(globals().get("GLOSSARY_LOOKUP", {})),
+        "handbook": plant_handbook.fingerprint(),
         "brief": translation_brief.BRIEF_BUILD_ID,
         "follow_up": translation_follow_up.FOLLOW_UP_BUILD_ID,
         "mention_restoration": "2026-09-10.whole-identity-tokens",
@@ -16179,6 +16182,7 @@ def _latency_report(group_id=None, hours=24):
                      "p90": ms[math.ceil(.90 * len(ms))-1] if ms else 0,
                      "p95": ms[math.ceil(.95 * len(ms))-1] if ms else 0, "max": max(ms) if ms else 0,
                      "calls": sum(r.get("calls", 0) for r in selected), "priced": len(costs),
+                     "twd": sum(costs) * USD_TO_TWD,
                      "twd_per_1000": statistics.mean(costs) * USD_TO_TWD * 1000 if costs else None}
     return out
 
@@ -16216,7 +16220,7 @@ _LEARNING_EVAL_STATE = {"running": False, "last": None}
 _MODEL_COMPARE_STATE = {"running": False, "last": None}
 
 
-def _run_model_compare_and_push(group_id, limit=40):
+def _run_model_compare_and_push(group_id, limit=20):
     """Background job for /比較: the same sentences through each model, then push the table."""
     import model_compare_live
     try:
@@ -16227,7 +16231,7 @@ def _run_model_compare_and_push(group_id, limit=40):
         try:
             _event_log_write("model_compare", {"version": report.get("version"), "cases": report.get("cases"),
                                                "mistakes": report.get("mistakes"), "monthly": report.get("monthly"),
-                                               "usage": report.get("usage"),
+                                               "usage": report.get("usage"), "spent": report.get("spent"),
                                                "summary": [{k: s.get(k) for k in ("key", "n", "wrong", "avg_seconds",
                                                             "p90_seconds", "p50_seconds", "p95_seconds", "calls",
                                                             "priced", "directions", "cost_usd", "twd_per_1000", "models",
@@ -20182,32 +20186,40 @@ def handle_message(event):
     if group_id and not is_dm:
         # 1. 打「設定」「語言」直接開設定面板(參考 JFETEK 面板 / Ligo 指令的痛點:
         #    工人記不住指令,給一個最自然的中文入口)
-        _cmp_match = re.fullmatch(r"/compare(?:\s+(\d{1,3}))?",
-                                  line_command_catalog.normalize_command(text.strip()).strip())
+        _cmp_match = re.fullmatch(r"/compare(?:\s+(\d{1,3}))?\s*(確認|确认|ok)?",
+                                  line_command_catalog.normalize_command(text.strip()).strip(), re.I)
         if _cmp_match and is_group_admin(getattr(source, "user_id", None)):
             # The same sentences through every configured model: mistakes,
             # seconds and cost side by side (runs in the background).
-            _n = max(5, min(60, int(_cmp_match.group(1) or 40)))
+            import model_compare_live
+            import sys as _sys_cmp
+            _n = max(5, min(60, int(_cmp_match.group(1) or model_compare_live.DEFAULT_CASES)))
+            _start_button = None
             if _MODEL_COMPARE_STATE["running"]:
                 _msg = "🧪 模型比較進行中，完成後會把結果傳到這個群組。"
+            elif not _cmp_match.group(2):
+                # Three runs on 2026-12-26 cost more than a month of chat; the command had not said so.
+                _msg = model_compare_live.offer_text(_sys_cmp.modules[__name__], _n)
+                _start_button = QuickReply(items=[QuickReplyItem(
+                    action=MessageAction(label="開始比較", text=f"/比較 {_n} 確認"))])
             else:
                 _MODEL_COMPARE_STATE["running"] = True
                 threading.Thread(target=_run_model_compare_and_push, args=(group_id, _n), daemon=True).start()
-                _msg = (f"🧪 開始模型比較（{_n} 題 × 每個可用模型，約 {max(2, _n // 8)}～{max(4, _n // 5)} 分鐘），"
-                        "完成後會把結果傳到這個群組。")
+                _msg = (f"🧪 開始模型比較（{_n} 題，約 {max(2, _n // 8)}～{max(4, _n // 5)} 分鐘），"
+                        "完成後會把結果和實際花費傳到這個群組。")
             with ApiClient(configuration) as api_client:
                 MessagingApi(api_client).reply_message(ReplyMessageRequest(
-                    reply_token=event.reply_token, messages=[TextMessage(text=_msg)]))
+                    reply_token=event.reply_token, messages=[TextMessage(text=_msg, quick_reply=_start_button)]))
             return
         if text.strip() in ("/評測", "/评测", "/eval") and is_group_admin(getattr(source, "user_id", None)):
-            # Measures whether a taught mistake recurs on NEW sentences of the same
-            # kind (about 50 calls to the factory model; runs in the background).
+            # Measures whether a taught mistake recurs on NEW sentences of the same kind
+            # (about 50 calls to the factory model, NT$1; runs in the background).
             if _LEARNING_EVAL_STATE["running"]:
                 _msg = "📊 評測進行中，完成後會把結果傳到這個群組。"
             else:
                 _LEARNING_EVAL_STATE["running"] = True
                 threading.Thread(target=_run_learning_eval_and_push, args=(group_id,), daemon=True).start()
-                _msg = "📊 開始評測（出 10 題同類新句子，約 2～3 分鐘），完成後會把結果傳到這個群組。"
+                _msg = "📊 開始評測（出 10 題同類新句子，約 2～3 分鐘、AI 費用約 NT$1），完成後會把結果傳到這個群組。"
             with ApiClient(configuration) as api_client:
                 MessagingApi(api_client).reply_message(ReplyMessageRequest(
                     reply_token=event.reply_token, messages=[TextMessage(text=_msg)]))
@@ -20228,6 +20240,10 @@ def handle_message(event):
             if _sent:
                 _p95 = _sent[math.ceil(.95 * len(_sent)) - 1]
                 _lines.append(f"收到訊息到 LINE 接受完整回覆 {len(_sent)} 則｜中位 {statistics.median(_sent)/1000:.1f} 秒、P95 {_p95/1000:.1f} 秒")
+            _spent = [_v for _v in _rep.values() if _v["priced"]]
+            if _spent:
+                _lines.append(f"這段時間 {sum(_v['priced'] for _v in _spent)} 則的 AI 費用合計約 "
+                              f"NT${sum(_v['twd'] for _v in _spent):.2f}（含手冊暫存費；伺服器重啟後重算）。")
             _lines.append("P95 表示 95% 的樣本在這個時間內完成。")
             with ApiClient(configuration) as api_client:
                 MessagingApi(api_client).reply_message(ReplyMessageRequest(
@@ -25513,11 +25529,12 @@ id2zh | 料件後端損傷 | Barang rusak dari belakang" style="width:100%;paddi
   </div>
 </div>
 <div style="font-size:11px;color:#666;margin-top:6px;padding:6px 8px;background:#0d0d1a;border-radius:6px;border:1px solid #2a2a3e;line-height:1.6">
-<b>翻譯用哪個模型由系統決定（2026-12-26）</b><br>
-<b>GPT-6.1 Terra</b>：一般訊息。實測 60 句，錯得最少，每月費用和混用 Luna 差不多。<br>
+<b>翻譯用哪個模型由系統決定（2026-12-30）</b><br>
+<b>GPT-6.1 Terra</b>：一般訊息。實測 120 句錯 8 句，每天 15 則左右估計每月約 NT$20。<br>
 <b>GPT-6.2 Sol</b>：三段以上或很長的公告。<br>
-<b>GPT-6 Luna</b>：只有把環境變數 TRANSLATION_RISK_TO_QUALITY 設成 0（最省）時才用。<br>
-廠內手冊會在 OpenAI 端快取 12 小時，重複的部分只收 5～10% 費用。<br>
+<b>GPT-6 Luna</b>：同樣 120 句錯 15 句，估計每月約 NT$5。把環境變數 TRANSLATION_RISK_TO_QUALITY 設成 0（最省）才會用。<br>
+每則訊息只帶共通規則和這句話用到的廠內說法；共通規則在 OpenAI 端快取 12 小時，讀取只收 5～10%。<br>
+會另外花錢的是測試指令 /比較，開始前會先顯示價格。<br>
 價格格式：每百萬 input/output token（USD）。
 </div>
 
@@ -35352,7 +35369,7 @@ def health():
         "deployment_commit": os.environ.get("RENDER_GIT_COMMIT", "") or None,
         "reminder_card_artwork": bool(line_card_design.asset_base()),
         "card_design_build": line_card_design.DESIGN_BUILD_ID,
-        "plant_handbook": {"build": plant_handbook.HANDBOOK_BUILD_ID, "fingerprint": plant_handbook.fingerprint(GLOSSARY_LOOKUP)},
+        "plant_handbook": {"build": plant_handbook.HANDBOOK_BUILD_ID, "fingerprint": plant_handbook.fingerprint()},
         "message_brief_build": translation_brief.BRIEF_BUILD_ID,
         "translation_follow_up_build": translation_follow_up.FOLLOW_UP_BUILD_ID,
         "webhook_runtime_build": webhook_runtime.BUILD_ID,

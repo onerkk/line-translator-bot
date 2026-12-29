@@ -237,7 +237,7 @@ def test_real_entry_gets_station_fact_in_one_generation_and_repeat_uses_zero(mon
     def create(**kwargs):
         calls.append(kwargs)
         prompt = kwargs["messages"][0]["content"]
-        assert "480 檢驗站 Stasiun inspeksi" in prompt
+        assert "480 檢驗" in prompt
         assert "SOURCE_UNITS" not in kwargs["messages"][-1]["content"]
         response = SimpleNamespace(model="offline-fixture", choices=[SimpleNamespace(
             message=SimpleNamespace(content=GOOD), finish_reason="stop")],

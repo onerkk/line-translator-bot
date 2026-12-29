@@ -76,7 +76,7 @@ def test_text_and_ocr_receive_title_and_complete_condition_in_one_call(monkeypat
     else:
         assert app.translate(SOURCE,'zh','id')==TARGET
     assert len(calls)==1 and calls[0]['translation_max_generations']==1
-    assert 'Ketua Dewan Direksi' in calls[0]['messages'][0]['content']
+    assert '董事長 = Ketua Dewan Direksi' in calls[0]['messages'][-1]['content']
     assert SOURCE in str(calls[0]['messages'])
 
 

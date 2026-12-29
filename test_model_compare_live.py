@@ -1,5 +1,9 @@
+import collections
 import copy
+import json
 import threading
+import time
+import uuid
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -69,7 +73,7 @@ def test_forced_route_does_not_leak_into_other_threads():
     assert seen == ["openai"]
 
 
-OPENAI = ["gpt-6-luna", "gpt-6.1-terra"]
+OPENAI = ["gpt-6-luna", "gpt-6.1-terra", "whole_handbook"]
 
 
 def test_report_scores_each_model_on_the_same_new_sentences():
@@ -125,6 +129,90 @@ def test_compare_command_is_admin_only_and_listed_in_help():
     assert app._is_admin_only_command("/比較")
     assert app._is_admin_only_command("/比較 40")
     assert any(e["key"] == "compare" for e in line_command_catalog.COMMANDS) if hasattr(line_command_catalog, "COMMANDS") else True
+
+
+# -- money: three runs on 2026-12-26 were US$1.05 of a US$1.47 month, and nobody had seen a price --
+def _command(monkeypatch, text):
+    started, replies = [], []
+
+    class Api:
+        def __init__(self, _client): pass
+        def reply_message(self, request): replies.append(request.messages[0])
+    monkeypatch.setattr(app, "MessagingApi", Api)
+    monkeypatch.setattr(app, "is_group_admin", lambda _uid: True)
+    monkeypatch.setattr(app, "_run_model_compare_and_push", lambda group_id, limit: started.append((group_id, limit)))
+    monkeypatch.setitem(app._MODEL_COMPARE_STATE, "running", False)
+    source = SimpleNamespace(group_id="Gprice", user_id="Uprice", room_id=None, type="group")
+    app.handle_message(SimpleNamespace(source=source, reply_token="r", webhook_event_id="", delivery_context=None,
+                                       message=SimpleNamespace(id=uuid.uuid4().hex, text=text, mention=None, quote_token=None,
+                                                               quoted_message_id=None)))
+    for _ in range(100 if "確認" in text else 5):          # The run starts in a thread of its own.
+        if started:
+            break
+        time.sleep(0.01)
+    return started, replies
+
+
+def test_the_price_comes_first_and_nothing_starts_without_a_yes(monkeypatch):
+    for text, count in (("/比較", 20), ("/比較 60", 60), ("/比較 500", 60)):
+        started, replies = _command(monkeypatch, text)
+        assert started == [] and app._MODEL_COMPARE_STATE["running"] is False
+        assert f"{count} 題約 NT$" in replies[0].text and "從你的 OpenAI 帳戶扣" in replies[0].text
+        # The button sends exactly what the text asks for.
+        button = replies[0].quick_reply.items[0].action.text
+        assert button == f"/比較 {count} 確認" and button in replies[0].text
+        started, replies = _command(monkeypatch, button)
+        assert started == [("Gprice", count)] and "開始模型比較" in replies[0].text and replies[0].quick_reply is None
+
+
+def test_the_speed_command_shows_what_was_really_spent(monkeypatch):
+    monkeypatch.setattr(app, "_LATENCY_SAMPLES", collections.deque(maxlen=20))
+    app._tl.__dict__.pop("eval_no_cache", None)
+    for text, usd in (("這把先放", 0.004), ("今天大家辛苦了，" * 5, 0.021)):
+        app._record_translation_latency(text, 900, "Gprice", True, [{"priced": True, "cost_usd": usd}])
+    _started, replies = _command(monkeypatch, "/速度")
+    assert "這段時間 2 則的 AI 費用合計約 NT$0.80（含手冊暫存費" in replies[0].text
+
+
+def test_the_price_is_near_what_a_run_costs_and_grows_with_it():
+    openai_only = [c for c in cmp.CONFIGS if c[2] in (None, "openai")]
+    small, large = (cmp.estimate_usd(app, n, openai_only) * cmp.USD_TO_TWD for n in (20, 60))
+    # Offline replay of the real requests on 2026-12-29: NT$3 and NT$8 at the official prices, thinking included.
+    assert 2.5 < small < 4.5 and 7 < large < 10.5
+
+
+def test_the_report_says_what_the_whole_run_cost(monkeypatch):
+    """Until 2026-12-29 it listed the translations only; the judge was the larger part."""
+    def ask(app_module, model, prompt, max_tokens):
+        cmp.ai_provider._CALL_RECORDER.get().append({"cost_usd": 0.01, "priced": True, "error": ""})
+        return json.dumps({"verdicts": [{"n": 1, "correct": True, "error": ""}]})
+
+    def translate_text(app_module, text, src, tgt, hide_learning):
+        cmp.ai_provider._CALL_RECORDER.get().append({"provider": "openai", "model": "gpt-6-luna", "live_model": "gpt-6-luna",
+                                                     "cost_usd": 0.001, "priced": True, "seconds": 1.0, "error": ""})
+        return "ok"
+    monkeypatch.setattr(cmp.learning_eval_live, "_ask", ask)
+    monkeypatch.setattr(cmp.learning_eval_live, "translate_text", translate_text)
+    report = cmp.run(app, limit=4, seed=1, judge_model="j", variant_model="v", configs=CONFIGS[1:2], variant_fn=lambda a, c, m: "句")
+    assert round(report["spent"]["translations"], 4) == 0.004 and round(report["spent"]["judging"], 4) == 0.04
+    assert "這次測試實際花費約 NT$1.4：翻譯 NT$0.1、評審和出題 NT$1.3" in cmp.summary_text(report)
+    assert cmp.ai_provider._CALL_RECORDER.get() is None
+
+
+def test_sending_less_is_compared_with_the_whole_handbook():
+    """The saving of 2026-12-29 may not cost accuracy: the same model, with everything it could be told."""
+    seen = []
+
+    def translate(app_module, text, src, tgt, provider, model):
+        seen.append((provider, cmp.plant_handbook.send_whole()))
+        return dict(_fake_models([])(app_module, text, src, tgt, provider, model), live_model="gpt-6.1-terra",
+                    output="whole" if cmp.plant_handbook.send_whole() else "needed")
+    configs = [c for c in cmp.CONFIGS if c[0] in ("current", "gpt-6.1-terra", cmp.WHOLE_HANDBOOK)]
+    report = cmp.run(app, limit=4, seed=2, judge_model="j", variant_model="v", configs=configs, translate_fn=translate,
+                     variant_fn=lambda a, c, m: "句", judge_fn=lambda a, c, v, outputs, m: [{"correct": True, "error": ""} for _ in outputs])
+    assert sorted(set(seen)) == [("openai", False), ("openai", True)] and not cmp.plant_handbook.send_whole()
+    outputs = {key: {row["output"] for row in report["rows"][key]["rows"]} for key in report["rows"]}
+    assert outputs == {"current": {"needed"}, "gpt-6.1-terra": {"needed"}, "whole_handbook": {"whole"}}
 
 
 def test_sol_and_astra_never_get_an_effort_they_reject():
@@ -245,7 +333,7 @@ def test_the_monthly_cost_is_never_left_out_in_silence(monkeypatch):
     for usage in (None, {"messages": 3, "days": 0.1, "per_day": None}):
         monkeypatch.setattr(app, "live_translation_usage", lambda days=7, u=usage: u)
         text = cmp.summary_text(_run())
-        assert "還沒有滿一天的訊息紀錄" in text and "先用每天 30 則估，每月約：現行設定 NT$" in text
+        assert "還沒有滿一天的訊息紀錄" in text and "先用每天 15 則估，每月約：現行設定 NT$" in text
     unpriced = _run()
     for entry in unpriced["summary"]:
         entry["priced"] = 0

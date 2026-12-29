@@ -1447,19 +1447,15 @@ def _get_cache_min_tokens(anthropic_model):
 
 
 def _estimate_tokens_from_text(text):
-    """粗估 text 的 token 數(不打 API,本機速算)
-    
-    經驗法則:
-      - 中文:1 字 ≈ 0.6 tokens
-      - 英文:1 字 ≈ 1.3 tokens(平均 4 字元 + 空白)
-      - 印尼文:同英文
-      - XML/markdown 標籤:當英文計
-    
-    LINE bot system prompt 是中英印混雜,取中位數 0.5 tokens/字元
+    """粗估 text 的 token 數(不打 API,本機速算，寧可低估)
+
+    2026-12-29 用實際的提示頁校正：英文與印尼文約 4 個字元 1 token，中文 1 字約 0.75 token。
+    舊算法「每個字元 0.5」把英文高估一倍，會在不足 1,024 token、根本不能快取的頁面上設快取點。
     """
     if not text:
         return 0
-    return int(len(text) * 0.5)
+    chinese = len(re.findall(r"[\u3000-\u9fff\uff00-\uffef]", text))
+    return int(chinese * 0.75 + (len(text) - chinese) * 0.25)
 
 
 def _should_apply_cache(system_text, anthropic_model, smart_mode=True):

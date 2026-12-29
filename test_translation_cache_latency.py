@@ -31,16 +31,27 @@ def request_messages(source="幫忙今日點檢", src="zh", tgt="id", **options)
 
 @pytest.mark.parametrize("src,tgt", [("zh", "id"), ("id", "zh")])
 def test_handbook_is_byte_identical_whatever_the_message_group_or_style(src, tgt):
-    pages = {request_messages(text, src, tgt, tone=tone, preset="PRESET", custom_style=custom, variant=variant)[0]["content"]
+    pages = {prompts.split_cache_prefix(request_messages(text, src, tgt, tone=tone, preset="PRESET", custom_style=custom,
+                                                         variant=variant)[0]["content"])[0]
              for text, tone, custom, variant in [
                  ("I5停機，I15繼續運轉。", "factory", "", "default"),
                  ("工單AB987與@阿堂", "formal", "請保留全部細節", "formal"),
                  ("Mesin I9 rusak", "casual", "", "literal")]}
     assert len(pages) == 1
     page = pages.pop()
-    assert prompts.split_cache_prefix(page) == (page, "")
+    assert page.endswith("</translation_principles>")
     assert "AB987" not in page and "請保留全部細節" not in page and "PRESET" not in page
     assert ai._estimate_tokens_from_text(page) >= 1024
+
+
+def test_a_page_too_short_for_the_cache_gets_no_breakpoint():
+    """The provider stores 1,024 visible tokens or more; what it does with less is not documented."""
+    # Counted with the o200k tokenizer on 2026-12-29: 1371 and 1341 tokens, English 815.
+    marked = {}
+    for src, tgt in (("zh", "id"), ("id", "zh"), ("zh", "en")):
+        request = ai._responses_kwargs({"model": "gpt-6.1-terra", "messages": request_messages("放假", src, tgt)})
+        marked[src, tgt] = "prompt_cache_breakpoint" in request["input"][0]["content"][0]
+    assert marked == {("zh", "id"): True, ("id", "zh"): True, ("zh", "en"): False}
 
 
 def test_message_text_and_style_stay_in_the_user_part():
@@ -121,7 +132,7 @@ def ai_records(caplog):
 
 def test_handbook_is_written_once_for_twelve_hours_and_read_afterwards(offline_transport, monkeypatch, caplog):
     captured = []
-    samples = [("幫忙今日點檢", "Mohon bantu lakukan pemeriksaan hari ini."), ("等等要開會", "Nanti akan ada rapat.")]
+    samples = [("今日點檢", "Pemeriksaan hari ini."), ("等等要開會", "Nanti akan ada rapat.")]
     replies = [(samples[0][1], usage(written=6000)), (samples[1][1], usage(cached=6000))]
     results = []
     with sdk_client(monkeypatch, replies, captured), caplog.at_level(logging.INFO, logger="app"):
@@ -140,7 +151,10 @@ def test_handbook_is_written_once_for_twelve_hours_and_read_afterwards(offline_t
         system, user = body["input"]
         assert body["prompt_cache_options"] == {"mode": "explicit"}
         assert system["content"][0]["prompt_cache_breakpoint"] == {"mode": "explicit", "ttl": "12h"}
-        assert len(system["content"]) == 1 and "保留原始稱呼" not in system["content"][0]["text"]
+        # What the words of this message mean follows the stored part and is not stored.
+        words = system["content"][1:]
+        assert bool(words) == (source == samples[1][0]) and all("prompt_cache_breakpoint" not in part for part in words)
+        assert "保留原始稱呼" not in str(system["content"])
         assert source in user["content"][0]["text"] and "prompt_cache_breakpoint" not in user["content"][0]
         assert body["store"] is False and "metadata" not in body
         assert body["reasoning"] == {"effort": "low"} and body["text"] == {"verbosity": "low"}
@@ -230,7 +244,8 @@ def test_actual_line_pipeline_preserves_guards_and_one_generation(runtime, offli
         app.handle_message(event(source))
     assert target in delivered_text(runtime)
     assert len(captured) == 1 and len(runtime.sends) == 1
-    assert "<word_senses>" in captured[0]["input"][0]["content"][0]["text"]
+    stored, words = (part["text"] for part in captured[0]["input"][0]["content"])
+    assert stored.endswith("</translation_principles>") and "<plant_words>\n" in words
     assert ai_records(caplog)[0]["cache_breakpoint"]
     stage_log = next(row.message for row in caplog.records if "[TranslationStages]" in row.message)
     stages = json.loads(stage_log.split("inclusive_ms=", 1)[1])

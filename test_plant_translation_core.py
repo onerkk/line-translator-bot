@@ -17,38 +17,38 @@ import translation_brief
 
 ROOT = Path(__file__).resolve().parent
 GLOSSARY = app.GLOSSARY_LOOKUP
-ZH_ID = plant_handbook.build_handbook("zh", "id", GLOSSARY)
-ID_ZH = plant_handbook.build_handbook("id", "zh", GLOSSARY)
+PAGES = [plant_handbook.core("zh", "id"), plant_handbook.core("id", "zh"), plant_handbook.whole("zh", "id"), plant_handbook.whole("id", "zh")]
+
+
+def _sent(text, src):
+    """Instructions and brief: everything the model reads about a message."""
+    return "\n".join(translation_brief.compose(text, src, "id" if src == "zh" else "zh", glossary=GLOSSARY))
 
 
 # -- the handbook ----------------------------------------------------------
-@pytest.mark.parametrize("page", [ZH_ID, ID_ZH])
+@pytest.mark.parametrize("page", PAGES)
 def test_handbook_is_complete_and_its_blocks_are_closed(page):
     assert page.startswith("<role>") and page.rstrip().endswith("</examples>")
     for tag in re.findall(r"^<(\w+)>$", page, re.M):
-        assert page.count("<" + tag + ">") >= 1 and page.count("</" + tag + ">") == 1, tag
-    assert "<context>, <terms>, <notes> and <similar_messages> only help you understand" in page
+        assert len(re.findall(f"^<{tag}>$", page, re.M)) == len(re.findall(f"^</{tag}>$", page, re.M)), tag
+    assert "<plant_words>, <examples>, <context>, <terms>, <notes> and <similar_messages> only help you understand" in page
 
 
-def test_handbook_is_identical_for_every_message_so_it_can_be_cached():
-    first, _ = translation_brief.compose("I9 停機了", "zh", "id", glossary=GLOSSARY)
-    second, _ = translation_brief.compose("明天放假一天，請大家注意安全", "zh", "id", glossary=GLOSSARY, tone="polite")
-    assert first == second and "I9 停機了" not in first
-    # Long enough for the provider's cache, short enough to stay cheap.
-    assert 9_000 < len(ZH_ID) < 24_000 and 7_000 < len(ID_ZH) < 18_000
-
-
-@pytest.mark.parametrize("wording", [
-    "中班 shift tengah", "Cincin Pelindung", "OL (work order now in production)", "480 inspection",
-    "入到156～160 is a target", "11/2 = 2 November", "感溫 / 感恩 terima kasih", "Never Anda",
+@pytest.mark.parametrize("text,wording", [
+    ("中班人不夠", "shift tengah"), ("這把不用套環", "Cincin Pelindung"), ("I9 還沒 OL", "OL (work order now in production)"),
+    ("480說不行", "480 inspection"), ("今天幫忙入到160", "入到156～160 is a target"), ("11/2 要交", "11/2 = 2 November"),
+    ("感溫啦", "感溫 / 感恩 terima kasih"), ("早安", "Never Anda"), ("今天目標130", "is tons: always write ton"),
 ])
-def test_owner_decisions_reach_every_chinese_message(wording):
-    assert wording in ZH_ID
+def test_owner_decisions_reach_the_chinese_messages_they_are_about(text, wording):
+    assert wording in _sent(text, "zh")
 
 
-@pytest.mark.parametrize("wording", ["Bosa (plant slang) 設備", "cuti tahunan 特休", "雷射測徑儀", "never guess a title (班長, 老闆, 先生, 大哥)", "6,7 ton = 6.7 噸"])
-def test_owner_decisions_reach_every_indonesian_message(wording):
-    assert wording in ID_ZH
+@pytest.mark.parametrize("text,wording", [
+    ("Bosa nya mati", "Bosa (plant slang) 設備"), ("besok saya cuti pak", "cuti tahunan 特休"), ("laser nya kotor", "雷射測徑儀"),
+    ("oke pak", "never guess a title (班長, 老闆, 先生, 大哥)"), ("kemarin 6,7 ton", "6,7 ton = 6.7 噸"),
+])
+def test_owner_decisions_reach_the_indonesian_messages_they_are_about(text, wording):
+    assert wording in _sent(text, "id")
 
 
 def test_examples_follow_the_rules_they_illustrate():
@@ -189,15 +189,15 @@ def test_learning_lookups_share_one_connection_and_recover(tmp_path, monkeypatch
 
 def test_a_changed_handbook_retires_remembered_translations(monkeypatch):
     before = app._translation_cache_asset_fingerprint()
-    monkeypatch.setattr(app.plant_handbook, "fingerprint", lambda glossary=None: "changed")
+    monkeypatch.setattr(app.plant_handbook, "fingerprint", lambda: "changed")
     assert app._translation_cache_asset_fingerprint() != before
 
 
 def test_health_reports_which_handbook_is_live():
     with app.app.test_request_context("/health"):
         report = app.health()      # The route itself; a client would also start the background workers.
-    assert report["plant_handbook"] == {"build": plant_handbook.HANDBOOK_BUILD_ID, "fingerprint": plant_handbook.fingerprint(GLOSSARY)}
-    assert report["version"].startswith("v3.61.5") and report["card_design_build"]
+    assert report["plant_handbook"] == {"build": plant_handbook.HANDBOOK_BUILD_ID, "fingerprint": plant_handbook.fingerprint()}
+    assert report["version"].startswith("v3.62.0") and report["card_design_build"]
 
 
 def test_exam_is_large_balanced_and_uses_invented_names_only():

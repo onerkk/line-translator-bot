@@ -22,9 +22,15 @@ let four real mistakes through, so it is gone.  A sentence the live setup gets w
 is also given to the most expensive model; if that one fails too, the fault is in our
 program, handbook or question, not in the model.  Nothing is written to any learning
 or memory store and no LINE message is sent from here.
+
+A run costs real money: three of them on 2026-12-26 were US$1.05 of that month's
+US$1.47, and nothing had told the owner beforehand.  So the command shows
+``estimate_usd`` first and starts only when it is confirmed, and the report says what
+the whole run cost, judge and rewriting included.
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import math
@@ -40,7 +46,7 @@ import conversation_context
 import learning_eval_live
 import plant_handbook
 
-COMPARE_VERSION = "2026-12-26.4-one-verdict-per-meaning"
+COMPARE_VERSION = "2026-12-29.1-the-price-comes-first"
 USD_TO_TWD = 32.0
 
 # (key, label, provider, model).  provider None = the live routing as configured.
@@ -48,15 +54,23 @@ CONFIGS = (
     ("current", "現行設定", None, None),
     ("gpt-6-luna", "全部用 GPT-6 Luna", "openai", "gpt-6-luna"),
     ("gpt-6.1-terra", "全部用 GPT-6.1 Terra", "openai", "gpt-6.1-terra"),
+    ("whole_handbook", "Terra＋整本手冊都帶", "openai", "gpt-6.1-terra"),
     ("claude-haiku-5-5", "Claude Haiku 5.5", "anthropic", "claude-haiku-5-5"),
     ("claude-sonnet-5-6", "Claude Sonnet 5.6", "anthropic", "claude-sonnet-5-6"),
     ("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite", "gemini", "gemini-3.5-flash-lite"),
 )
+# The live setup sends only the handbook lines a message needs (plant_handbook.lines). This one sends
+# all of them, as before 2026-12-29: the difference in mistakes is what the saving costs.
+WHOLE_HANDBOOK = "whole_handbook"
 # Only asked about sentences the live setup got wrong (ten times the price of Terra).
 STRONGEST = ("openai", "gpt-6.2-sol", "GPT-6.2 Sol")
 _EXAM_FILE = Path(__file__).resolve().parent / "translation_exam.json"
-# Used for the monthly estimate when the server has no message log yet.
-ASSUMED_MESSAGES_PER_DAY = 30
+# Used for the monthly estimate when the server has no message log yet (OpenAI bill of 2026-12-27 and 28).
+ASSUMED_MESSAGES_PER_DAY = 15
+# Average tokens per sentence: the prompts counted in an offline replay of 60 sentences (2026-12-29), the
+# answer with the 50 tokens of thinking that the bill of the real run of 2026-12-26 shows.
+_TYPICAL = {"core": 1360, "whole": 5300, "message": 180, "answer": 70, "judge": (650, 45), "rewrite": (270, 40)}
+DEFAULT_CASES = 20
 
 # What the owner confirmed; a judge that does not know it marks good work wrong, or lets a mistake pass.
 PLANT_CONVENTIONS = """These are normal at this plant and are NOT mistakes:
@@ -123,6 +137,32 @@ def _config_status(has_key=None, blocked=None):
     return out
 
 
+def estimate_usd(app, limit: int, configs: Optional[List[tuple]] = None) -> float:
+    """What a run of this size will cost, before anything is sent."""
+    total, typical = 0.0, _TYPICAL
+    for key, _label, provider, model in configs or available_configs():
+        if provider is None:
+            continue                                  # The live setup reuses the answer of one of the others.
+        page, tier = typical["whole" if key == WHOLE_HANDBOOK else "core"], "fast" if "luna" in model else ""
+        total += limit * app.calc_cost_usd(provider, model, input_tok=page + typical["message"], cached_input=page,
+                                           output_tok=typical["answer"], service_tier=tier)
+        total += 2 * app.cache_storage_usd(provider, model, page, ttl="12h", service_tier=tier)
+    judge_provider, judge_model = pick_judge()
+    read, written = typical["judge"]
+    total += 1.1 * limit * app.calc_cost_usd(judge_provider or "openai", judge_model, input_tok=read, output_tok=written)
+    read, written = typical["rewrite"]
+    total += 0.5 * limit * app.calc_cost_usd("openai", app.pick_model("評分"), input_tok=read, output_tok=written)
+    return total + 0.07 * limit * app.calc_cost_usd(*STRONGEST[:2], input_tok=typical["core"] + typical["message"],
+                                                   output_tok=typical["answer"])
+
+
+def offer_text(app, limit: int) -> str:
+    """The command's first answer: the price, before anything is spent."""
+    return (f"🧪 模型比較要另外花錢，先給你看價格：{limit} 題約 NT${max(1, round(estimate_usd(app, limit) * USD_TO_TWD))}，從你的 OpenAI 帳戶扣。\n"
+            "它讓同一批句子用不同設定各翻一次（現在的設定、最便宜的 Luna、整本手冊都帶），看各錯幾題。平常翻譯不需要跑這個。\n"
+            f"要開始請按下面的按鈕，或打：/比較 {limit} 確認")
+
+
 def owner_notes(request: Any) -> str:
     """What the translator was told the owner has confirmed about this kind of message."""
     return "\n".join(re.findall(r"<(?:terms|notes|similar_messages)>.*?</(?:terms|notes|similar_messages)>",
@@ -131,6 +171,7 @@ def owner_notes(request: Any) -> str:
 
 def translate_with(app, text: str, src: str, tgt: str, provider: Optional[str], model: Optional[str]) -> Dict[str, Any]:
     calls: List[Dict[str, Any]] = []
+    whole_run = ai_provider._CALL_RECORDER.get()
     rec_token = ai_provider._CALL_RECORDER.set(calls)
     route_token = ai_provider._FORCED_ROUTE.set((provider, model) if provider else None)
     started = time.monotonic()
@@ -139,6 +180,8 @@ def translate_with(app, text: str, src: str, tgt: str, provider: Optional[str], 
     finally:
         ai_provider._FORCED_ROUTE.reset(route_token)
         ai_provider._CALL_RECORDER.reset(rec_token)
+    if whole_run is not None:
+        whole_run.extend({**call, "kind": "translation"} for call in calls)
     # A refused second try costs nothing; it matters only when nothing was sent.
     calls = [c for c in calls if c.get("error") != "not sent"] or calls
     errors = [c["error"] for c in calls if c.get("error")]
@@ -205,7 +248,7 @@ def judge(app, case: Dict[str, Any], variant: str, outputs: List[str], model: st
           provider: Optional[str] = None) -> List[Dict[str, Any]]:
     """One verdict per translation; all translations of a sentence are judged side by side."""
     rules = PLANT_CONVENTIONS
-    handbook = plant_handbook.excerpt(variant, case.get("src_lang"), case.get("tgt_lang"))
+    handbook = plant_handbook.lines(variant, case.get("src_lang"), case.get("tgt_lang"))
     if handbook:
         rules += "\n\nWhat words in this message mean at this plant (from its handbook):\n" + handbook
     if case.get("owner_notes"):
@@ -263,9 +306,21 @@ def _monthly(summary: List[Dict[str, Any]], usage: Optional[Dict[str, Any]]) -> 
             "rows": rows}
 
 
-def run(app, limit: int = 40, seed: Optional[int] = None, judge_model: Optional[str] = None,
-        variant_model: Optional[str] = None, configs: Optional[List[tuple]] = None,
-        variant_fn=None, translate_fn=None, judge_fn=None) -> Dict[str, Any]:
+def run(app, limit: int = DEFAULT_CASES, seed: Optional[int] = None, **options: Any) -> Dict[str, Any]:
+    """Hold the exam and add up what all of it cost: translations, judge and rewritten questions."""
+    calls: List[Dict[str, Any]] = []
+    token = ai_provider._CALL_RECORDER.set(calls)
+    try:
+        report = _exam(app, limit, seed, **options)
+    finally:
+        ai_provider._CALL_RECORDER.reset(token)
+    usd = lambda wanted: sum(c.get("cost_usd", 0.0) for c in calls if (c.get("kind") == "translation") is wanted)
+    return {**report, "spent": {"translations": usd(True), "judging": usd(False)}}
+
+
+def _exam(app, limit: int, seed: Optional[int] = None, judge_model: Optional[str] = None,
+          variant_model: Optional[str] = None, configs: Optional[List[tuple]] = None,
+          variant_fn=None, translate_fn=None, judge_fn=None) -> Dict[str, Any]:
     variant_fn = variant_fn or learning_eval_live.make_variant
     translate_fn = translate_fn or translate_with
     judge_fn = judge_fn or judge
@@ -293,8 +348,10 @@ def run(app, limit: int = 40, seed: Optional[int] = None, judge_model: Optional[
                 if provider is None:
                     # The live setup answers with one of the pinned models: reuse that answer.
                     asked = next((r["live_model"] for r in results.values() if r.get("live_model")), "")
-                    shared = next((results[k] for k, _l, p, m in configs if p and m == asked and k in results), None)
-                results[key] = shared or translate_fn(app, variant, case["src_lang"], case["tgt_lang"], provider, model)
+                    shared = next((results[k] for k, _l, p, m in configs
+                                   if p and m == asked and k in results and k != WHOLE_HANDBOOK), None)
+                with plant_handbook.sending_whole() if key == WHOLE_HANDBOOK else contextlib.nullcontext():
+                    results[key] = shared or translate_fn(app, variant, case["src_lang"], case["tgt_lang"], provider, model)
         # Every model got the same notes; the judge reads them too.
         case = dict(case, owner_notes=next((r["owner_notes"] for r in results.values() if r.get("owner_notes")), ""))
         verdicts = _verdicts(app, case, variant, results, judge_fn, judge_model, judge_provider)
@@ -386,6 +443,10 @@ def run(app, limit: int = 40, seed: Optional[int] = None, judge_model: Optional[
 
 
 _MARKS = "①②③④⑤⑥⑦⑧"
+
+
+def money(usd: float) -> str:
+    return f"NT${usd * USD_TO_TWD:.1f}"
 
 
 def _short(text: Any, limit: int) -> str:
@@ -483,8 +544,12 @@ def summary_text(report: Dict[str, Any], version: str = "") -> str:
                          f"（救回 {len(s['fixes'])} 題、反而錯 {len(s['breaks'])} 題）。")
         if not sure:
             lines.append(f"{n} 題裡和現行的差距都在誤差範圍內，分不出哪個模型比較準。"
-                         + ("要更準請打 /比較 60。" if n < 60 else ""))
+                         + ("題數多一點會更準（/比較 60，會先告訴你多少錢）。" if n < 60 else ""))
     lines += _monthly_line(report.get("monthly"))
+    spent = report.get("spent")
+    if spent and sum(spent.values()):
+        lines.append(f"這次測試實際花費約 {money(sum(spent.values()))}：翻譯 {money(spent['translations'])}、"
+                     f"評審和出題 {money(spent['judging'])}。")
     if report.get("skipped_models"):
         lines.append("沒測：" + "、".join(f"{label}（{why}）" for label, why in report["skipped_models"]))
     judge_note = "（與受測模型同家，可能偏心）" if not report.get("judge_provider") else "（不同家，較公正）"

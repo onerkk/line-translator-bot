@@ -146,7 +146,7 @@ def test_successful_delivery_metrics_separate_known_cost_and_original_receipt(mo
     app._record_translation_latency("test", 400, "group", True, [{"error": "TimeoutError"}])
     row = app._latency_report("group")["短句（30字內）"]
     assert (row["n"], row["calls"], row["priced"], row["p50"], row["p95"]) == (3, 2, 2, 400, 700)
-    assert row["twd_per_1000"] == pytest.approx(.5 * app.USD_TO_TWD)
+    assert row["twd_per_1000"] == pytest.approx(.5 * app.USD_TO_TWD) and row["twd"] == pytest.approx(.001 * app.USD_TO_TWD)
     monkeypatch.setattr(app.time, "time", lambda: 100.5)
     app._record_line_acceptance({"job_kind":"text", "group_id":"group", "webhook_received_at":100})
     app._record_line_acceptance({"job_kind":"image", "group_id":"group", "webhook_received_at":100})

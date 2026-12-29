@@ -107,12 +107,12 @@ def test_partial_station_release_still_gets_a_mandatory_contract_and_validator()
     assert any("erp_data_release" in issue or "physical_placement" in issue for issue in issues)
 
 
-def test_every_request_teaches_the_two_meanings_of_fang():
-    page = plant_handbook.build_handbook("zh", "id", {})
-    sense = page[page.index("放: (1)"):page.index("入: 入")]
-    assert "release the data" in sense and "with a place" in sense and "taruh" in sense
-    assert "S: 這兩把先放，後面的等我通知\nT: Dua bundel ini tolong di-release dulu" in page
-    assert "S: 先放旁邊，等天車有空再吊\nT: Taruh di samping dulu" in page
+def test_every_message_with_fang_is_taught_its_two_meanings():
+    for text in ("這把麻煩他們放一下", "放了", "先放到旁邊的架子上"):
+        sense = next(line for line in plant_handbook.lines(text, "zh", "id").splitlines() if line.startswith("放: (1)"))
+        assert "release the data" in sense and "with a place" in sense and "taruh" in sense
+    assert "T: Dua bundel ini tolong di-release dulu" in plant_handbook.examples("這兩把麻煩先放", "zh", "id")
+    assert "T: Taruh di samping dulu" in plant_handbook.examples("先放到旁邊的架子上", "zh", "id")
 
 
 def test_editable_knowledge_matches_data_release_but_not_physical_or_qc_senses():

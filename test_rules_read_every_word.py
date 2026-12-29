@@ -206,8 +206,7 @@ def test_chat_spelling_is_expanded_for_the_rules_not_for_the_model(pipeline, but
 
 def test_owner_rules_and_handbook_agree():
     """Each pair was once told to the model in two contradicting ways."""
-    zh_id = app.plant_handbook.build_handbook("zh", "id", app.GLOSSARY_LOOKUP)
-    id_zh = app.plant_handbook.build_handbook("id", "zh", app.GLOSSARY_LOOKUP)
+    zh_id, id_zh = app.plant_handbook.whole("zh", "id"), app.plant_handbook.whole("id", "zh")
     reviews = {item["id"]: item for path in (ROOT / "translation_reviews").glob("*.json")
                for item in json.loads(path.read_text(encoding="utf-8"))["items"]}
     # 吊: no crane unless the Chinese names one (2026-11-04).
@@ -226,24 +225,24 @@ def test_owner_rules_and_handbook_agree():
     assert "寫 ton" in card["context"][0] and not any(p.endswith("ton") for p in card["forbidden_target_phrases"])
 
 
-# A correction without a trigger is only an example of one sentence. What it teaches has to
-# stand in the handbook, which goes out with every message; None = it fits that sentence only.
+# A correction without a trigger is only an example of one sentence. What it teaches has to stand
+# in the handbook and reach the message it was learned from; None = it fits that sentence only.
 LESSONS_IN_THE_HANDBOOK = {
-    "r1007-safety_notice": "混料 material tercampur",
+    "r1007-safety_notice": "material tercampur",
     "r1007-peeling_release": "削皮 (also 剝皮)",
     "r1007-window_observation": "stays in its Chinese characters",
     "r1007-issued_record": "發料 (= ubah status data menjadi OL)",
     "r1007-supervisor_warning": "scolding stays scolding",
     "r1007-apology": "an apology, even with 🙏",
     "r1007-phone_incident": "被抓到 ketahuan",
-    "r1007-supervisor_visit": "處長 = kepala divisi",
+    "r1007-supervisor_visit": "kepala divisi",
     "r1007-cleared_packing_assistance": "異常澄清後放行 = disetujui",
     "r1007-walk_to_packing_station": "Where a person goes, is, packs",
     "r1007-kyt_photo": "Copy exactly, never translate or drop",
     "r1010-qa_hold_inspection": "HOLD.",
     "r1010-profile_bar_daily_packing": "hasil produksi mesin",
-    "middle-shift-name": "中班 shift tengah",
-    "storage-transport-dept-term": "儲運 bagian pergudangan dan transportasi",
+    "middle-shift-name": "shift tengah",
+    "storage-transport-dept-term": "bagian pergudangan dan transportasi",
     "supervisor-also-may-come": "也 juga",
     "report-less-serious-moment": None,
     "crane-delay-slip": "滑落 = bergeser lalu jatuh",
@@ -252,7 +251,7 @@ LESSONS_IN_THE_HANDBOOK = {
     "ppe-photo-who-wears": "要 X 後面再 X = kalau mau X",
     "customer-return-subject": "退貨 (回來) = pelanggan ... mengembalikan barang",
     "top-speed-and-large-size": "dengan kecepatan maksimum yang diizinkan dan dahulukan ukuran besar",
-    "maintenance-unit-tomorrow": "修護 bagian maintenance",
+    "maintenance-unit-tomorrow": "Besok saja bagian maintenance akan diminta menanganinya",
     "finish-then-that-id": "nanti kalau A, B = 等 A 再 B",
     "storage-area-written-on-tag": "sesuai area penyimpanan yang tertulis di TAG",
     "6d-is-the-old-v-packing": "Kode 6D adalah kemasan V yang dulu",
@@ -262,20 +261,23 @@ LESSONS_IN_THE_HANDBOOK = {
 
 def test_every_confirmed_lesson_without_a_trigger_is_in_the_handbook():
     """「小趙走去削皮」 was corrected once; 「往削皮那站去了」 was wrong again two months later (2026-12-26)."""
-    pages = "".join(app.plant_handbook.build_handbook(*way, app.GLOSSARY_LOOKUP) for way in (("zh", "id"), ("id", "zh")))
-    untriggered = {item["id"] for path in (ROOT / "translation_reviews").glob("*.json")
-                   for item in json.loads(path.read_text(encoding="utf-8"))["items"] if not item.get("rule")}
-    assert untriggered == set(LESSONS_IN_THE_HANDBOOK), "write the lesson into plant_handbook.py and list it here"
+    items = {item["id"]: item for path in (ROOT / "translation_reviews").glob("*.json")
+             for item in json.loads(path.read_text(encoding="utf-8"))["items"]}
+    assert {name for name, item in items.items() if not item.get("rule")} == set(LESSONS_IN_THE_HANDBOOK), \
+        "write the lesson into plant_handbook.py and list it here"
     for name, phrase in LESSONS_IN_THE_HANDBOOK.items():
-        assert phrase is None or phrase in pages, name
-    # Rules with a narrow trigger, also stated for every message.
-    assert "is tons: always write ton" in pages and "tanggal 5 dan 6" in pages
-    assert "(inspeksi)" not in pages                                   # An explanation nobody wrote.
+        # Not only written down: the message it was learned from is sent with it (no stored correction helps here).
+        sent = "\n".join(app.translation_brief.compose(items[name]["source"], items[name]["src"], items[name]["tgt"],
+                                                       glossary=app.GLOSSARY_LOOKUP))
+        assert phrase is None or phrase in sent, name
+    # Rules with a narrow trigger, also stated for every message or every date.
+    assert "is tons: always write ton" in app.plant_handbook.core("zh", "id")
+    assert "tanggal 5 dan 6" in app.plant_handbook.lines("歐規集中在5、6號出", "zh", "id")
+    assert "(inspeksi)" not in app.plant_handbook.whole("zh", "id")    # An explanation nobody wrote.
 
 
 def test_what_real_group_messages_of_20261227_taught_is_in_the_handbook():
-    zh_id = app.plant_handbook.build_handbook("zh", "id", app.GLOSSARY_LOOKUP)
-    id_zh = app.plant_handbook.build_handbook("id", "zh", app.GLOSSARY_LOOKUP)
+    zh_id, id_zh = app.plant_handbook.whole("zh", "id"), app.plant_handbook.whole("id", "zh")
     # 「優先生產最大限速跟尺寸」 is run as fast as allowed, large sizes first; the first fix read 限速 as a kind of steel.
     assert "dengan kecepatan maksimum yang diizinkan dan dahulukan ukuran besar" in zh_id and "batas kecepatan" not in zh_id
     # 「明天再請修護處理」 read like an order to the operator, and 再 was lost.

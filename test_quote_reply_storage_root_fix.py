@@ -169,7 +169,7 @@ def test_app_persists_empty_quote_translation_without_status_only_reply_or_flex_
     # Every request says that surrounding messages are for understanding only.
     import plant_handbook
     for direction in (("zh", "id"), ("id", "zh")):
-        page = plant_handbook.build_handbook(*direction, {})
+        page = plant_handbook.core(*direction)
         assert "<context>, <terms>, <notes> and <similar_messages> only help you understand. Never translate them" in page
 
 

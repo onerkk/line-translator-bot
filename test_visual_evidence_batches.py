@@ -117,7 +117,7 @@ def test_actual_translation_request_has_album_and_catalog_with_one_generation(ru
     assert len(calls)==1 and calls[0]['translation_max_generations']==1
     handbook,brief=(row['content'] for row in calls[0]['messages'])
     assert all('照片'+str(i) in brief and '照片'+str(i) not in handbook for i in range(6))
-    assert 'Eddy Current(ET)' in handbook and '452 圓棒拋光機 Mesin polishing batang bulat: BF2 BF3 BF5' in handbook
+    assert 'ET = Eddy Current' in handbook and 'BF5 = 圓棒拋光機 Mesin polishing' in handbook
     assert 'do not prove equipment failure' in brief
 
 

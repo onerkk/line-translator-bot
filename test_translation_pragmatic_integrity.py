@@ -143,15 +143,16 @@ def runtime(monkeypatch):
     app._tl.group_id = "G-pragmatic-review"
 
 
-@pytest.mark.parametrize("source,target", [
-    ("改善好的照片再麻煩傳給我", "Mohon kirimkan foto hasil perbaikannya kepada saya."),
-    ("照片修好後再傳給我", "Kirimkan fotonya kepada saya setelah selesai diedit."),
-    ("照片請再傳一次", "Mohon kirimkan fotonya sekali lagi."),
-    ("軌道這邊下午幫忙清掃一下", "Tolong bantu bersihkan area rel di sini setelah tengah hari nanti."),
-    ("如果掛牌掉落，請撿起來", "Jika TAG jatuh, tolong ambil."),
-    ("掛牌已經掉落，請撿起來", "TAG sudah jatuh. Tolong ambil."),
+@pytest.mark.parametrize("source,target,meanings", [
+    ("改善好的照片再麻煩傳給我", "Mohon kirimkan foto hasil perbaikannya kepada saya.",
+     ["not photo editing", "this 再 is politeness, not lagi"]),
+    ("照片修好後再傳給我", "Kirimkan fotonya kepada saya setelah selesai diedit.", ["a finished step + 再 = saja / baru"]),
+    ("照片請再傳一次", "Mohon kirimkan fotonya sekali lagi.", ["再 (再 ... 一次) lagi"]),
+    ("軌道這邊下午幫忙清掃一下", "Tolong bantu bersihkan area rel di sini setelah tengah hari nanti.", ["下午 sore", "only soften a request"]),
+    ("如果掛牌掉落，請撿起來", "Jika TAG jatuh, tolong ambil.", ["掛牌 / 吊牌 = TAG"]),
+    ("掛牌已經掉落，請撿起來", "TAG sudah jatuh. Tolong ambil.", ["掛牌 / 吊牌 = TAG"]),
 ])
-def test_contrasting_meanings_reach_one_provider_call_without_posthoc_rewriting(runtime, monkeypatch, source, target):
+def test_contrasting_meanings_reach_one_provider_call_without_posthoc_rewriting(runtime, monkeypatch, source, target, meanings):
     calls = []
     def create(**kw):
         calls.append(kw)
@@ -160,9 +161,9 @@ def test_contrasting_meanings_reach_one_provider_call_without_posthoc_rewriting(
     assert app.translate_openai(source, "zh", "id") == target
     assert len(calls) == 1 and calls[0]["translation_max_generations"] == 1
     prompt = calls[0]["messages"][0]["content"]
-    assert "this 再 is politeness, not lagi" in prompt
+    assert all(meaning in prompt for meaning in meanings)
     assert "a list of findings never becomes an order" in prompt
-    assert "not photo editing" in prompt and "Never invent a person, machine, cause" in prompt
+    assert "Never invent a person, machine, cause" in prompt
 
 
 def test_tone_engine_updates_invalidate_old_cached_wording(runtime, monkeypatch):
@@ -188,15 +189,15 @@ def test_safety_alias_does_not_rename_literal_company_or_mention(source):
     assert not any(m.target_term == 'K3' for m in terms.get_engine(app.GLOSSARY_LOOKUP).match_zh(source))
 
 
-@pytest.mark.parametrize('source,target', [
-    ('安衛科技執法查核缺失：', 'Temuan ketidaksesuaian dalam pemeriksaan kepatuhan K3 berbantuan teknologi:'),
-    ('處長下班了', 'Kepala divisi sudah selesai jam kerja.'),
-    ('處長工作做完了，但還沒下班', 'Kepala divisi sudah menyelesaikan pekerjaannya, tetapi belum selesai jam kerja.'),
-    ('來找我一下', 'Datang temui saya sebentar.'),
+@pytest.mark.parametrize('source,target,meaning', [
+    ('安衛科技執法查核缺失：', 'Temuan ketidaksesuaian dalam pemeriksaan kepatuhan K3 berbantuan teknologi:', '安衛 = K3'),
+    ('處長下班了', 'Kepala divisi sudah selesai jam kerja.', '下班 = selesai jam kerja'),
+    ('處長工作做完了，但還沒下班', 'Kepala divisi sudah menyelesaikan pekerjaannya, tetapi belum selesai jam kerja.', '還沒下班 masih jam kerja'),
+    ('來找我一下', 'Datang temui saya sebentar.', '一下 / 看一下 only soften a request'),
     ('操作員哈新，起吊前扶吊帶動作正確，移動時站立斜後方位置正確，但未用治具手接觸棒材有夾傷風險',
-     'Operator 哈新 sudah benar saat memegang sling sebelum pengangkatan dan berdiri serong di belakang saat pemindahan. Namun, ia tidak menggunakan alat bantu dan menyentuh batang material dengan tangan, sehingga berisiko terjepit.'),
+     'Operator 哈新 sudah benar saat memegang sling sebelum pengangkatan dan berdiri serong di belakang saat pemindahan. Namun, ia tidak menggunakan alat bantu dan menyentuh batang material dengan tangan, sehingga berisiko terjepit.', '夾點'),
 ])
-def test_new_screenshots_use_shared_composition_with_one_generation(runtime, monkeypatch, source, target):
+def test_new_screenshots_use_shared_composition_with_one_generation(runtime, monkeypatch, source, target, meaning):
     calls = []
     def create(**kw):
         calls.append(kw)
@@ -204,6 +205,4 @@ def test_new_screenshots_use_shared_composition_with_one_generation(runtime, mon
     monkeypatch.setattr(app.ai.chat.completions, 'create', create)
     assert app.translate_openai(source, 'zh', 'id') == target
     assert len(calls) == 1
-    prompt = calls[0]['messages'][0]['content']
-    assert '安衛 K3' in prompt
-    assert '下班 = selesai jam kerja' in prompt
+    assert meaning in '\n'.join(row['content'] for row in calls[0]['messages'])

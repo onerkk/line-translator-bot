@@ -90,8 +90,8 @@ def test_good_first_response_survives_text_and_image_entry_without_product_inser
         assert app.translate(SOURCE, "zh", "id") == TARGET
     assert len(calls) == 1
     assert calls[0]["translation_max_generations"] == 1
-    system = calls[0]["messages"][0]["content"]
-    assert "nomor heat" in system and "permukaan ujung" in system
+    system = "\n".join(row["content"] for row in calls[0]["messages"])
+    assert "爐號 nomor heat" in system and "端面 = permukaan ujung" in system
     assert "label produk" not in system and "nomor furnace" not in system
     assert "A later clause may limit an earlier one" in system
 

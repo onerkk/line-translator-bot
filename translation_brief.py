@@ -1,11 +1,12 @@
 """What the model needs to know about THIS message, and nothing else.
 
-The handbook (plant_handbook.py) carries everything that is always true. This
-module adds the few facts that belong to one message: glossary terms that are
-not in the handbook, the owner's reviewed notes that match, similar messages
-that were corrected before, and the original messages it answers. It replaces
-eleven overlapping hint blocks whose text was often longer than the message,
-sometimes repeated the same rule three times and occasionally guessed wrong.
+The core of the handbook (plant_handbook.core) carries everything that is always
+true. This module adds what belongs to one message: what its words mean at the
+plant (plant_handbook.lines), glossary terms, the owner's reviewed notes that
+match, similar messages that were corrected before, and the original messages it
+answers. It replaces eleven overlapping hint blocks whose text was often longer
+than the message, sometimes repeated the same rule three times and occasionally
+guessed wrong.
 
 The private-name tokens are also made readable here. The provider used to see
 ``__QG_KEEP_900_DBB44B60__今天請假``; it now sees ``[Person1]今天請假``.
@@ -21,7 +22,7 @@ import glossary_enforcement
 import plant_handbook
 import translation_privacy
 
-BRIEF_BUILD_ID = "2026-12-26.2-station-short-forms"
+BRIEF_BUILD_ID = "2026-12-29.1-only-the-words-in-it"
 
 # A reference must be about the same kind of statement. Below this similarity
 # the audit found only accidental overlaps (a broken bar -> a crate notice).
@@ -37,22 +38,24 @@ def _one_line(value: Any, limit: int = 400) -> str:
 
 
 def terms_block(text: str, src: str, tgt: str, glossary: Mapping[str, Any] | None) -> str:
-    """Glossary rows that occur in this message and are not in the handbook."""
+    """Glossary rows that occur in this message."""
     src, tgt = plant_handbook._lang(src), plant_handbook._lang(tgt)
     glossary = glossary or {}
-    known = dict(plant_handbook.fixed_terms(glossary)) if {src, tgt} == {"zh", "id"} else {}
     rows: list[str] = []
     seen: set[str] = set()
+    # The glossary is written in traditional characters; a row shows the word as it was typed.
+    typed, text = text, plant_handbook.traditional(text) if src == "zh" else text
+    as_typed = lambda word: typed[text.find(word):][:len(word)] if word in text else word
     if src == "zh" and tgt == "id":
-        for alias in factory_station_catalog.station_aliases(text):
+        for alias in factory_station_catalog.station_aliases(typed):
             if alias["original"] not in seen and alias["original"] != alias["canonical_zh"]:
                 seen.add(alias["original"])
                 rows.append(f"{alias['original']} = {alias['canonical_id']}")
         matches = list(factory_terminology.collect_organization_matches(text, src, tgt, glossary))
         matches += list(factory_terminology.get_engine(glossary).match_zh(text, limit=30))
         for match in matches:
-            source, target = match.matched_text.strip(), match.target_term.strip()
-            if not source or not target or source.casefold() in seen or known.get(source) == target:
+            source, target = as_typed(match.matched_text.strip()), match.target_term.strip()
+            if not source or not target or source.casefold() in seen:
                 continue
             seen.add(source.casefold())
             if match.mode == "hard" or match.category == "organization":
@@ -61,11 +64,8 @@ def terms_block(text: str, src: str, tgt: str, glossary: Mapping[str, Any] | Non
                 note = _one_line(match.note, 90)
                 rows.append(f"{source} ≈ {target}" + (f" ({note})" if note else ""))
     elif src == "id" and tgt == "zh":
-        known_targets = {value.casefold(): key for key, value in known.items()}
         for source, target in glossary_enforcement.collect_applicable_pairs(text, glossary, src, tgt)[:30]:
             if not source or not target or source.casefold() in seen:
-                continue
-            if known_targets.get(source.casefold()) == target:
                 continue
             seen.add(source.casefold())
             rows.append(f"{source} = {target}")
@@ -73,9 +73,10 @@ def terms_block(text: str, src: str, tgt: str, glossary: Mapping[str, Any] | Non
         # Other target languages receive the meaning, never the Indonesian word.
         for match in factory_terminology.get_engine(glossary).match_zh(text, limit=12):
             note = _one_line(match.note, 60)
-            if note and match.matched_text not in seen:
-                seen.add(match.matched_text)
-                rows.append(f"{match.matched_text}: {note}")
+            source = as_typed(match.matched_text)
+            if note and source not in seen:
+                seen.add(source)
+                rows.append(f"{source}: {note}")
     if not rows:
         return ""
     return "<terms>\n" + "\n".join(rows[:24]) + "\n</terms>"
@@ -305,12 +306,27 @@ def compose(text: str, src: str, tgt: str, *, glossary: Mapping[str, Any] | None
             facts: Sequence[str] = (), tone: str = "factory", preset: str = "",
             custom_style: str = "", variant: str = "default", context: str = "",
             extra_blocks: Sequence[str] = ()) -> Tuple[str, str]:
-    """Return (stable page, message brief). Only the first part is cached."""
-    stable = ("<translation_principles>\n" + plant_handbook.build_handbook(src, tgt, glossary)
-              + "\n</translation_principles>")
+    """Return (instructions, message brief).
+
+    The instructions start with the part every message shares, which the provider keeps in its
+    cache (it ends at </translation_principles>); our own words about this message's words follow.
+    The brief holds what may contain names and is masked by the caller.
+    """
+    terms, cases = terms_block(text, src, tgt, glossary), list(cases or ())
+    if plant_handbook.send_whole():
+        page, words, shown = plant_handbook.whole(src, tgt), "", ""
+    else:
+        # The owner's glossary wins over the handbook's lists; corrected messages over its examples.
+        page = plant_handbook.core(src, tgt)
+        explained = tuple(map(plant_handbook.traditional, re.findall(r"^(.+?) [=≈] ", terms, re.M)))
+        words = plant_handbook.lines(text, src, tgt, explained)
+        shown = plant_handbook.examples(text, src, tgt, MAX_EXAMPLES - len(relevant_cases(text, cases, cards)))
+    instructions = "\n".join(part for part in (
+        "<translation_principles>\n" + page + "\n</translation_principles>",
+        "<plant_words>\n" + words + "\n</plant_words>" if words else "", shown) if part)
     blocks = [
         style_block(tone, preset, custom_style, variant),
-        terms_block(text, src, tgt, glossary),
+        terms,
         notes_block(cards, facts),
         similar_block(text, cases, cards),
         *(str(block or "").strip() for block in extra_blocks),
@@ -320,7 +336,7 @@ def compose(text: str, src: str, tgt: str, *, glossary: Mapping[str, Any] | None
     for block in blocks:
         if block and block not in unique:
             unique.append(block)
-    return stable, "\n".join(unique)
+    return instructions, "\n".join(unique)
 
 
 def user_message(brief: str, message: str) -> str:
