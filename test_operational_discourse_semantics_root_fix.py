@@ -339,7 +339,7 @@ def test_deployment_contract_and_boot_self_test_are_release_locked():
     app_source = (ROOT / "app.py").read_text(encoding="utf-8")
     glossary = json.loads((ROOT / "glossary_data.json").read_text(encoding="utf-8"))
 
-    assert 'VERSION = "v3.62.0-only-the-words-in-it-2026-12-30"' in app_source
+    assert 'VERSION = "v3.62.1-even-that-order-2026-12-30"' in app_source
     assert "_EXPECTED_FACTORY_MESSAGE_SEMANTICS_API_VERSION = 3" in app_source
     assert (
         '_EXPECTED_FACTORY_MESSAGE_SEMANTICS_BUILD_ID = '

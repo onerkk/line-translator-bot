@@ -84,6 +84,14 @@ class TranslationQualityGateTests(unittest.TestCase):
         report = qg.validate_translation(source, candidate, "id", "zh")
         self.assertTrue(report.ok, report.issues)
 
+    def test_a_single_capital_letter_is_a_label(self):
+        """「A 班」 was marked as an untranslated word, so that right answers were never remembered."""
+        for source in ("sudah diambil oleh tim A", "SUDAH DIAMBIL OLEH TIM A"):
+            report = qg.validate_translation(source, "A 班已經拿走了。", "id", "zh")
+            self.assertTrue(report.ok, report.issues)
+            self.assertFalse(qg.validate_translation(source, "A 班已經拿走 A 了。", "id", "zh").ok)
+        self.assertFalse(qg.validate_translation("sudah diambil", "A 班已經拿走了。", "id", "zh").ok)
+
     def test_uppercase_sentence_word_is_not_misclassified_as_code(self):
         source = "TIDAK BOLEH masuk."
         candidate = "不BOLEH進入。"

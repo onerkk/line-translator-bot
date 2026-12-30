@@ -22,7 +22,7 @@ import glossary_enforcement
 import plant_handbook
 import translation_privacy
 
-BRIEF_BUILD_ID = "2026-12-29.1-only-the-words-in-it"
+BRIEF_BUILD_ID = "2026-12-30.1-looked-up-in-what-the-model-reads"
 
 # A reference must be about the same kind of statement. Below this similarity
 # the audit found only accidental overlaps (a broken bar -> a crate notice).
@@ -305,12 +305,14 @@ def compose(text: str, src: str, tgt: str, *, glossary: Mapping[str, Any] | None
             cards: Sequence[Mapping[str, Any]] = (), cases: Iterable[Mapping[str, Any]] = (),
             facts: Sequence[str] = (), tone: str = "factory", preset: str = "",
             custom_style: str = "", variant: str = "default", context: str = "",
-            extra_blocks: Sequence[str] = ()) -> Tuple[str, str]:
+            extra_blocks: Sequence[str] = (), as_sent: str = "") -> Tuple[str, str]:
     """Return (instructions, message brief).
 
     The instructions start with the part every message shares, which the provider keeps in its
     cache (it ends at </translation_principles>); our own words about this message's words follow.
     The brief holds what may contain names and is masked by the caller.
+    ``as_sent`` is the message with its names as tokens, the way the model reads it. Plant words are
+    looked up there: 一噸五[Customer1] is a customer's order, 研磨 in a colleague's LINE name no grinding.
     """
     terms, cases = terms_block(text, src, tgt, glossary), list(cases or ())
     if plant_handbook.send_whole():
@@ -319,8 +321,8 @@ def compose(text: str, src: str, tgt: str, *, glossary: Mapping[str, Any] | None
         # The owner's glossary wins over the handbook's lists; corrected messages over its examples.
         page = plant_handbook.core(src, tgt)
         explained = tuple(map(plant_handbook.traditional, re.findall(r"^(.+?) [=≈] ", terms, re.M)))
-        words = plant_handbook.lines(text, src, tgt, explained)
-        shown = plant_handbook.examples(text, src, tgt, MAX_EXAMPLES - len(relevant_cases(text, cases, cards)))
+        words = plant_handbook.lines(as_sent or text, src, tgt, explained)
+        shown = plant_handbook.examples(as_sent or text, src, tgt, MAX_EXAMPLES - len(relevant_cases(text, cases, cards)))
     instructions = "\n".join(part for part in (
         "<translation_principles>\n" + page + "\n</translation_principles>",
         "<plant_words>\n" + words + "\n</plant_words>" if words else "", shown) if part)

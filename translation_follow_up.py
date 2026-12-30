@@ -25,12 +25,15 @@ import re
 from threading import Lock
 from typing import Callable, Container, Iterable, List, Sequence
 
-FOLLOW_UP_BUILD_ID = "2026-12-26.2-names-marked-by-the-model"
+import line_user_names
+
+FOLLOW_UP_BUILD_ID = "2026-12-30.1-messages-in-capitals"
 
 _HAN_RUN = re.compile(r"[\u3400-\u9fff]+")
 # Whole lower-case words only: codes (BF3), units (kg), buttons (OKGO) and written names pass.
 _LATIN_WORD = re.compile(r"(?<![\w@#/.\-])[a-z]{3,}(?![\w@/])")
-_SYSTEM_WORDS = {"hold", "okgo", "tag", "pmi", "line"}      # Stay as they are, however they are typed.
+_ANY_LATIN_WORD = re.compile(_LATIN_WORD.pattern, re.I)
+_SYSTEM_WORDS = {"hold", "okgo", "tag", "pmi", "line", "erp", "mes"}      # Stay as they are, however they are typed.
 _OPAQUE = re.compile(r"https?://\S+|\S+@\S+\.\S+|__[A-Z]+_\w+?__|\[[A-Za-z]+\d+\]|@\S+")
 # {小明}; also {[Person1]} or {Andi}, when a model marks a token or a Latin name as well.
 # A JSON brace is followed by a quotation mark, so structured answers are safe.
@@ -57,13 +60,16 @@ def untranslated_words(source: object, answer: object, src: object, tgt: object,
     src, tgt = _lang(src), _lang(tgt)
     text = str(answer or "")
     for name in sorted({str(n) for n in names if n}, key=len, reverse=True):
-        text = text.replace(name, " ")
+        text = line_user_names.name_pattern(name).sub(" ", text)
     text = _OPAQUE.sub(" ", text)
     if src == "zh" and tgt not in ("zh", "ja"):
         found = _HAN_RUN.findall(text)
     elif src == "id" and tgt == "zh":
-        spoken = {word.lower() for word in re.findall(r"[A-Za-z]+", str(source or ""))}
-        found = [word for word in _LATIN_WORD.findall(text) if word in spoken and word not in _SYSTEM_WORDS]
+        typed = _OPAQUE.sub(" ", str(source or ""))
+        spoken = {word.lower() for word in re.findall(r"[A-Za-z]+", typed)}
+        # Capitals mark a code or a name, unless the whole message is typed in capitals.
+        words = (_LATIN_WORD if re.search(r"[a-z]{3}", typed) else _ANY_LATIN_WORD).findall(text)
+        found = [word for word in words if word.lower() in spoken and word.lower() not in _SYSTEM_WORDS]
     else:
         found = []
     return list(dict.fromkeys(found))

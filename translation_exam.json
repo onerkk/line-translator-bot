@@ -1744,6 +1744,34 @@
    "tgt": "id",
    "source": "1M就是以前的8包，不要綁棉繩",
    "reference": "Kode 1M adalah kemasan 8 yang dulu, jangan diikat dengan tali katun."
+  },
+  {
+   "id": "x256",
+   "src": "zh",
+   "tgt": "id",
+   "source": "連三噸的宏泰都能一次貼完，不用分兩天",
+   "reference": "Pesanan 宏泰 yang 3 ton pun bisa ditempel semua sekaligus, tidak perlu dibagi dua hari."
+  },
+  {
+   "id": "x257",
+   "src": "zh",
+   "tgt": "id",
+   "source": "手動輸入是不能存檔的，要用掃描的",
+   "reference": "Kalau diinput manual, datanya tidak bisa disimpan. Harus pakai scan."
+  },
+  {
+   "id": "x258",
+   "src": "zh",
+   "tgt": "id",
+   "source": "外銷的標籤用英制，內銷的不要貼成英制",
+   "reference": "Label untuk pesanan ekspor memakai satuan inci. Yang untuk pesanan dalam negeri Taiwan jangan ditempeli label satuan inci."
+  },
+  {
+   "id": "x259",
+   "src": "id",
+   "tgt": "zh",
+   "source": "Labelnya masih pakai milimeter pak, seharusnya inci",
+   "reference": "標籤還是用公制（mm），應該要用英制。"
   }
  ]
 }

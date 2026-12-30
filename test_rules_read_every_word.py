@@ -256,6 +256,8 @@ LESSONS_IN_THE_HANDBOOK = {
     "storage-area-written-on-tag": "sesuai area penyimpanan yang tertulis di TAG",
     "6d-is-the-old-v-packing": "Kode 6D adalah kemasan V yang dulu",
     "helper-program-for-records": "輔助移帳 = program bantu pemindahan catatan stok",
+    "print-round-labels-before-weighing": "= pesanan [Customer1] yang 1,5 ton",
+    "round-label-inch-or-metric": "satuan inci",
 }
 
 
@@ -267,8 +269,13 @@ def test_every_confirmed_lesson_without_a_trigger_is_in_the_handbook():
         "write the lesson into plant_handbook.py and list it here"
     for name, phrase in LESSONS_IN_THE_HANDBOOK.items():
         # Not only written down: the message it was learned from is sent with it (no stored correction helps here).
-        sent = "\n".join(app.translation_brief.compose(items[name]["source"], items[name]["src"], items[name]["tgt"],
-                                                       glossary=app.GLOSSARY_LOOKUP))
+        source = items[name]["source"]
+        names = app.collect_visible_protected_names(source)
+        envelope = app.translation_privacy_module.mask_sensitive_text(
+            source, extra_literals=names, literal_kinds=app.protected_name_kinds(names))
+        read = app.translation_brief.show_tokens(envelope.masked, app.translation_brief.readable_tokens(envelope))
+        sent = "\n".join(app.translation_brief.compose(source, items[name]["src"], items[name]["tgt"],
+                                                       glossary=app.GLOSSARY_LOOKUP, as_sent=read))
         assert phrase is None or phrase in sent, name
     # Rules with a narrow trigger, also stated for every message or every date.
     assert "is tons: always write ton" in app.plant_handbook.core("zh", "id")

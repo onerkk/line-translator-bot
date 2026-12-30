@@ -36,10 +36,12 @@ def known_names(groups, direct_users):
     return list(names)
 
 
-@lru_cache(maxsize=512)
+@lru_cache(maxsize=4096)
 def name_pattern(name):
     # Latin names must not protect a substring of ordinary words: Adi/tadi,
     # Ann/announcement, or A/API. CJK names may touch Chinese sentence text.
+    # Customers count as names too: until 2026-12-30 only people were read this
+    # way, and the customer LE turned TIDAK BOLEH into TIDAK BO[Customer1]H.
     word = r"[A-Za-zÀ-ÖØ-öø-ÿ\u0100-\u024f\u1e00-\u1eff\u0300-\u036f0-9_]"
     left = "(?<!" + word + ")" if re.match(word, name) else ""
     right = "(?!" + word + ")" if re.search(word + "$", name) else ""
@@ -78,4 +80,4 @@ def with_latin_names(text, members, other_names=(), mentions=()):
 def visible_names(text, names):
     """Keep full names, spacing, emoji and spelling exactly as LINE supplied."""
     return [name for name in sorted(set(names), key=lambda n: (-len(n), n))
-            if name and name_pattern(name).search(text)]
+            if name and name in text and name_pattern(name).search(text)]

@@ -1,0 +1,27 @@
+{
+ "schema_version": 1,
+ "review_id": "2026-12-30-round-label-printing",
+ "source": "screenshot review by Claude, 研磨C班 12/30 11:20 and 11:21; meanings confirmed by the owner 2026-12-30",
+ "items": [
+  {
+   "id": "print-round-labels-before-weighing",
+   "src": "zh",
+   "tgt": "id",
+   "source": "包裝新增功能可以不用秤重就先印圓標籤，像一噸五大成也能一次印出來貼。\n\n操作方式有點BUG,搜尋是不能列印的，只能用點選ID，再注意點選ID時不要選錯了",
+   "observed": "Fungsi baru pengemasan bisa mencetak label bulat terlebih dahulu tanpa perlu menimbang. Misalnya, untuk 1,5 ton 大成, label juga bisa dicetak sekaligus untuk ditempel.\n\nCara pengoperasiannya ada sedikit BUG. Hasil pencarian tidak bisa dicetak, hanya bisa dengan memilih ID. Perhatikan juga agar tidak salah memilih ID.",
+   "corrected": "Fungsi baru pengemasan: label bulat bisa dicetak dulu tanpa perlu ditimbang. Misalnya, pesanan 大成 yang 1,5 ton pun labelnya bisa dicetak sekaligus lalu ditempel.\n\nCara pengoperasiannya ada sedikit BUG. Kalau lewat pencarian, labelnya tidak bisa dicetak; hanya bisa dengan klik ID. Perhatikan juga saat klik ID, jangan sampai salah pilih.",
+   "category": "tone",
+   "reason": "使用者說明：「一噸五大成」是舉例，重點是「就算」大成這筆訂單 1.5 噸，也能一次印出來貼；原譯沒有「就算」的語氣，讀起來像總共 1.5 噸。「搜尋是不能列印的」是用搜尋的話不能印，不是搜尋結果不能印。"
+  },
+  {
+   "id": "round-label-inch-or-metric",
+   "src": "zh",
+   "tgt": "id",
+   "source": "幫我留意這種方式出來的圓標籤有沒有內容正確（例如：大成應該英制，內銷應該公制）",
+   "observed": "Tolong perhatikan apakah isi label bulat yang dicetak dengan cara ini sudah benar (contoh: 大成 harus menggunakan satuan imperial, penjualan dalam negeri harus menggunakan satuan metrik).",
+   "corrected": "Tolong perhatikan apakah isi label bulat yang dicetak dengan cara ini sudah benar (contoh: 大成 harus memakai satuan inci, pesanan dalam negeri Taiwan harus memakai satuan milimeter).",
+   "category": "term",
+   "reason": "使用者確認：圓標籤上只有尺寸要用英制（吋）。原譯 satuan imperial、satuan metrik 是課本用語；dalam negeri 沒寫 Taiwan，印尼同事可能想成印尼。"
+  }
+ ]
+}

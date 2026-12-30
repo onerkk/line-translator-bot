@@ -251,7 +251,7 @@ _ZIP_UPDATE_LOCK = threading.Lock()
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-VERSION = "v3.62.0-only-the-words-in-it-2026-12-30"
+VERSION = "v3.62.1-even-that-order-2026-12-30"
 
 # v3.9.57: 啟動時偵測 gunicorn worker 數量,非 1 就警告
 # multi-worker 是群組漏顯示/設定不同步/費用偏低的根因
@@ -340,7 +340,7 @@ if (getattr(tm_module, "TRANSLATION_MEMORY_API_VERSION", None)
 # gate is worse than an explicit deployment failure because invalid mixed-
 # language output could otherwise still be delivered to LINE.
 _EXPECTED_QG_API_VERSION = 28
-_EXPECTED_QG_BUILD_ID = "2026-10-13.1-source-owned-chat-operations"
+_EXPECTED_QG_BUILD_ID = "2026-12-30.1-a-single-letter-is-a-label"
 _ACTUAL_QG_API_VERSION = getattr(tqg_module, "QUALITY_GATE_API_VERSION", None)
 _ACTUAL_QG_BUILD_ID = getattr(tqg_module, "QUALITY_GATE_BUILD_ID", None)
 if (_ACTUAL_QG_API_VERSION != _EXPECTED_QG_API_VERSION
@@ -10810,7 +10810,7 @@ def translate_openai(text, src, tgt):
         except Exception:
             pass
         _visible_protected_names = [
-            _name for _name in _visible_protected_names if _name in _name_probe
+            _name for _name in _visible_protected_names if line_user_names.name_pattern(_name).search(_name_probe)
         ]
         _privacy_envelope = translation_privacy_module.mask_sensitive_text(
             input_text,
@@ -10861,6 +10861,7 @@ def translate_openai(text, src, tgt):
             tone=_tone, preset=TONE_PRESETS.get(_tone, ""), custom_style=_tone_custom,
             variant=_translation_variant, context=_context_text,
             extra_blocks=(translation_media_context(text), line_factory_features.station_prompt()),
+            as_sent=translation_brief.show_tokens(protected, translation_brief.readable_tokens(_privacy_envelope)),
         )
         # Names the brief mentions are hidden from the provider as well, with
         # the same token as in the message when it is the same name.
@@ -10926,8 +10927,8 @@ def translate_openai(text, src, tgt):
         )
         # Untranslated words and wording the owner has marked as wrong are facts:
         # the provider layer asks the same model about them once.
-        _untranslatable = [*_visible_protected_names,
-                           *(getattr(_tl, "protected_name_map", None) or {}).values()]
+        _untranslatable = [*_visible_protected_names, *(getattr(_tl, "protected_name_map", None) or {}).values(),
+                           *filter(str.isascii, factory_station_catalog_module.catalog()["equipment"])]
         _follow_up = translation_follow_up.FollowUp(
             _provider_source_text, src, tgt, _untranslatable, {*GLOSSARY_LOOKUP, *plant_handbook.words()},
             rejected=lambda answer: _owner_rejected_wording(_prompt_contract, text, answer),
@@ -11435,7 +11436,7 @@ def translate_google(text, src, tgt):
             name_probe = text
             for mention_value in extract_mentions(text):
                 name_probe = name_probe.replace(mention_value, " ")
-            privacy_names = [name for name in privacy_names if name in name_probe]
+            privacy_names = [name for name in privacy_names if line_user_names.name_pattern(name).search(name_probe)]
         except Exception:
             pass
         privacy_envelope = translation_privacy_module.mask_sensitive_text(
@@ -11912,58 +11913,38 @@ def _strip_thinking_tags(text):
 #   → 命中時回傳 None,讓上層判定譯文不可用,fallback 原文
 # ══════════════════════════════════════════════════════════════════════
 
-# 純設備代碼判定:用 token-based 邏輯
-# 把訊息用空白/斜線切成 token,每個 token 必須符合「代碼長相」:
-#   - 純大寫字母 2+ 字 (CYA, ETUT, BF, RF)
-#   - 含數字 (PM160, I18, E6, BF2, K8)
-#   - 含破折號連接 (C3-R, B6-P, ET-R, E1-1)
-#   - 單字元的數字連接詞 (i / x / 等)
-#   - 純數字 (16, 2, 3)
-_CODE_TOKEN_PATTERN = re.compile(
-    r"^("
-    r"[A-Z]{2,}"                  # 純大寫 2+ 字
-    r"|[A-Za-z]*[0-9]+[A-Za-z0-9]*"  # 含數字的英數混合
-    r"|[A-Za-z0-9]+-[A-Za-z0-9]+"  # 破折號連接
-    r"|i|x"                       # 單字元連接詞 (小寫 i / x)
-    r"|[0-9]+"                    # 純數字
-    r")$"
-)
+# 兩種語言都照原樣寫的系統按鈕與縮寫：單獨一個字時沒有東西可翻。
+_SAME_IN_BOTH_LANGUAGES = frozenset("OL OKGO HOLD TAG PMI ERP MES ID QC QA OK".split())
+_BUNDLE_ID_RE = re.compile(r"(?=(?:.*\d){3})(?:[A-Z]{0,2}\d+)+[A-Z]{0,2}|\d+|x")      # 7J576102A, PM160, 16 x 3
+
 
 def _is_pure_equipment_code(text):
-    """判斷訊息是否為純設備代碼/型號(沒有任何翻譯需求的純識別碼)。
-    
-    True 範例:'BF 2', 'BF 3 i 16', 'I5/i15', 'E6', 'PM160', 'CYA', 'K8', 'C3-R'
-    False 範例:'PM160 出問題', 'BF 2 rusak', '請查 I18', 'hello world'
-    
-    演算法:tokenize(用空白/斜線分),每個 token 必須符合 _CODE_TOKEN_PATTERN。
-    任一 token 不符合 → 視為含真實內容,不是純代碼。
+    """整則訊息都是我們認得的代號、數字與名稱時才是 True：沒有東西可翻，不必問模型。
+
+    True 範例:'BF 2', 'BF 3 i 16', 'I5/i15', 'E6', 'PM160', 'CYA', 'C3-R', '7J576102A'
+    False 範例:'PM160 出問題', 'I9 MATI', 'AWAS LANTAI LICIN', 'hati-hati', 'hati2', '10menit', 'KTP'
+
+    2026-12-30：以前看「長相」（全大寫、含數字、含破折號）就當成代號，30 個字元內的全大寫訊息
+    和單獨一句 hati2 因此整則不翻，也沒有任何提示。少翻一句「小心地板滑」會出事，多問一次代號
+    只花 NT$0.02，所以只有認得的才安靜；不認得的交給模型，原樣回來就不送卡片（_came_back_unchanged）。
     """
-    if not text or not isinstance(text, str):
+    if not isinstance(text, str) or not text.strip() or len(text.strip()) > 30:
         return False
-    t = text.strip()
-    if not t:
-        return False
-    # 太長 通常含真實內容
-    if len(t) > 30:
-        return False
-    # 用空白+斜線+底線切 token (斜線是「I5/i15」這種,底線少見但保險)
-    tokens = re.split(r"[\s/_]+", t)
-    tokens = [tk for tk in tokens if tk]  # 移除空 token
-    if not tokens:
-        return False
-    # 至少要有 1 個「明顯像代碼」的 token (含數字 / 純大寫 / 破折號)
-    has_strong_code_token = False
-    for tk in tokens:
-        if not _CODE_TOKEN_PATTERN.match(tk):
+    rest, names = text, collect_visible_protected_names(text)
+    for name in names:
+        rest = line_user_names.name_pattern(name).sub(" ", rest)
+    tokens = [token for token in re.split(r"[\s/_,、，]+", rest) if token]
+    codes, found = factory_station_catalog_module.catalog()["equipment"], bool(names)
+    while tokens:
+        if "".join(tokens[:2]).upper() in codes:                        # BF 2, i 16
+            tokens, found = tokens[2:], True
+        elif (tokens[0] in _SAME_IN_BOTH_LANGUAGES or tokens[0].upper() in codes
+              or _BUNDLE_ID_RE.fullmatch(tokens[0])):
+            found = found or len(tokens[0]) >= 2                        # 單獨一個「3」不算。
+            tokens = tokens[1:]
+        else:
             return False
-        # 是否「明顯」是代碼(不是單字元連接詞)
-        if (len(tk) >= 2 and (
-            any(c.isdigit() for c in tk) or
-            tk.isupper() or
-            "-" in tk
-        )):
-            has_strong_code_token = True
-    return has_strong_code_token
+    return found
 
 
 # 元注釋洩漏偵測:譯文整段是括號注釋 / 解釋句而非翻譯
@@ -12112,10 +12093,7 @@ def protect_names(text):
             n += 1
             ph = "__PERSON_%d__" % n
             name_map[ph] = name
-            if name in CUSTOMER_NAMES:
-                result = result.replace(name, ph)
-            else:
-                result = line_user_names.name_pattern(name).sub(lambda _m: ph, result)
+            result = line_user_names.name_pattern(name).sub(lambda _m: ph, result)
     return result, name_map
 
 
@@ -12129,15 +12107,7 @@ def collect_visible_protected_names(text):
     """
     if not text or not isinstance(text, str):
         return []
-    try:
-        names = sorted(CUSTOMER_NAMES, key=lambda x: -len(x))
-    except Exception:
-        return []
-    found = []
-    for name in names:
-        if name and name in text and name not in found:
-            found.append(name)
-    found.extend(line_user_names.visible_names(text, _line_user_protected_names()))
+    found = line_user_names.visible_names(text, [*CUSTOMER_NAMES, *_line_user_protected_names()])
     found = factory_terminology_module.identity_literals(found)
     return sorted(set(found), key=lambda name: (-len(name), name))
 
@@ -13530,8 +13500,8 @@ def _translation_retry_image_attempt(job, lease_owner=None):
         preferred = str(payload.get("tgt") or group_target_lang.get(group_id, "id") or "id")
         actual_tgt = preferred if lang == "zh" else "zh"
         result = translate(extracted, lang, actual_tgt)
-        if not result:
-            return False
+        if not result:                      # A photo with only a code on it is finished, not failed.
+            return _translation_was_intentionally_skipped() and _complete_durable_text_job(job_key, lease_owner=lease_owner)
         reply_text = "🖼️ " + LANG_FLAGS.get(actual_tgt, "") + "\n" + result
         _translation_retry_push(job_key, payload, reply_text)
         try:
@@ -13583,7 +13553,7 @@ def _translation_retry_audio_attempt(job, lease_owner=None):
     tgt = str(payload.get("tgt") or "id") if lang == "zh" else "zh"
     result = translate(transcribed, lang, tgt)
     if not result:
-        return False
+        return _translation_was_intentionally_skipped() and _complete_durable_text_job(key, lease_owner=lease_owner)
     reply = "🎤 " + LANG_FLAGS.get(tgt, "") + "\n💬 " + transcribed + "\n📝 " + result
     _translation_retry_push(key, payload, reply)
     _stats_inc("voice_translations")
@@ -13611,7 +13581,7 @@ def _translation_retry_video_attempt(job, lease_owner=None):
     tgt = str(payload.get("tgt") or "id") if lang == "zh" else "zh"
     result = translate(extracted, lang, tgt)
     if not result:
-        return False
+        return _translation_was_intentionally_skipped() and _complete_durable_text_job(key, lease_owner=lease_owner)
     _translation_retry_push(key, payload, "🎬 " + LANG_FLAGS.get(tgt, "") + " " + result)
     _stats_inc("image_translations")
     return _complete_durable_text_job(key, lease_owner=lease_owner)
@@ -16286,6 +16256,16 @@ _atexit_phrases.register(lambda: phrase_stats_module.flush_all(_kv_command if _k
 _translate_unsanitized = translate
 
 
+def _came_back_unchanged(text, answer):
+    """A customer who is not in the list, alone in a message (ORISTAR): the answer is the message again.
+
+    An Indonesian or English sentence that comes back unchanged is a failure and stays visible.
+    """
+    letters = lambda value: re.sub(r"[\W_]+", "", str(value or "")).casefold()
+    return (letters(text) == letters(answer) and letters(text).isascii()
+            and detect_language(text) != "id" and not has_english(text))
+
+
 @functools.wraps(_translate_unsanitized)
 def translate(text, src, tgt):
     """Single exit for all translate() paths, including cache and memory hits.
@@ -16329,6 +16309,9 @@ def translate(text, src, tgt):
                     [*(getattr(_tl, "line_mentions", None) or []), *extract_mentions(text)])
             except Exception:
                 logger.exception("completing LINE names failed")
+        if _came_back_unchanged(text, cleaned):
+            _set_translation_outcome("skipped", "same_in_both_languages")
+            return None
         if cleaned and cleaned != result:
             try:
                 _event_log_write("translation_exit_normalized", {
@@ -16337,6 +16320,11 @@ def translate(text, src, tgt):
                 pass
             return cleaned
     return result
+
+
+def _translation_or_same(text, src, tgt):
+    """For somebody who asked for this answer: BF2 and ORISTAR are their own translation, not a failure."""
+    return translate(text, src, tgt) or (text if _translation_was_intentionally_skipped() else None)
 
 
 def _translate_inner(text, src, tgt):
@@ -18321,7 +18309,7 @@ def transcribe_audio_openai(audio_bytes, suffix=".m4a"):
 
 
 def make_notice(content, target="id"):
-    tgt_text = translate(content, "zh", target)
+    tgt_text = _translation_or_same(content, "zh", target)
     if not tgt_text:
         tgt_text = "(translation failed)"
     sep = "=" * 18
@@ -18335,7 +18323,7 @@ def make_notice(content, target="id"):
 
 
 def make_notice_from_other(content, src, target="zh"):
-    zh_text = translate(content, src, "zh")
+    zh_text = _translation_or_same(content, src, "zh")
     if not zh_text:
         zh_text = "(translation failed)"
     sep = "=" * 18
@@ -20077,7 +20065,7 @@ def handle_message(event):
         _previous_line_mentions = getattr(_tl, 'line_mentions', None)
         try:
             _tl.line_mentions = list(_dm_line_mentions or [])
-            result = translate(text, lang, tgt)
+            result = _translation_or_same(text, lang, tgt)
         finally:
             try:
                 if _previous_line_mentions is None:
@@ -38097,7 +38085,7 @@ def api_interpreter_translate():
         _tl.translation_variant = "natural"
         _tl.tone = "casual"
         _tl.tone_custom = ""
-        translated = translate(transcript.strip(), src, tgt)
+        translated = _translation_or_same(transcript.strip(), src, tgt)
         if translated:
             translated = _final_delivery_guard(transcript.strip(), translated, src, tgt)
     except Exception as exc:
@@ -38284,7 +38272,7 @@ def _translate_custom_reminder(content, src, tgt, group_id, actor):
         _tl.translation_variant = "natural"
         _tl.tone = "formal"
         _tl.tone_custom = ""
-        translated = translate(content, src, tgt)
+        translated = _translation_or_same(content, src, tgt)
         if translated:
             translated = _final_delivery_guard(content, translated, src, tgt)
         if not translated or not tqg_module.validate_translation(content, translated, src, tgt).ok:

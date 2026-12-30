@@ -122,6 +122,53 @@ def test_machines_and_stations_are_named_only_when_mentioned():
     assert "421" not in plant_handbook.lines("總共421支", "zh", "id") and "420" not in plant_handbook.lines("420 kg", "id", "zh")
 
 
+def test_words_are_looked_up_in_what_the_model_reads():
+    """Names are tokens by then: a tonnage before a customer is an order, 研磨 in a LINE name no grinding."""
+    order = "pesanan [Customer1] yang 1,5 ton"
+    for text in ("像一噸五[Customer1]也能一次印", "3噸的[Customer1]先包", "1.5T [Customer2]明天出", "兩噸[Name1]可以放了"):
+        assert order in plant_handbook.lines(text, "zh", "id"), text
+    for text in ("一噸五就好", "還有160噸會陸續到料", "三噸料先放", "[Customer1]三噸", "三噸[Person1]"):
+        assert order not in plant_handbook.lines(text, "zh", "id"), text
+    name, token = "小麥（研磨股班長）", "[Person1]"
+    assert "grinding" in translation_brief.compose(name + "說可以", "zh", "id")[0].split("</translation_principles>")[1]
+    assert "grinding" not in translation_brief.compose(name + "說可以", "zh", "id", as_sent=token + "說可以")[0].split("</translation_principles>")[1]
+
+
+@pytest.mark.parametrize("stored,token", [({"宏泰": []}, "[Customer1]"), ({}, "[Name1]")])
+def test_the_live_request_looks_them_up_there(monkeypatch, stored, token):
+    seen = []
+    monkeypatch.setattr(app, "CUSTOMER_NAMES", ["宏泰"])                  # In the storage table, or typed into the list by hand.
+    monkeypatch.setattr(app, "STORAGE_LOOKUP", stored)
+    monkeypatch.setattr(app.ai_provider, "chat_complete", lambda *_a, messages=(), **_k: seen.append(messages) or None)
+    app.translate_openai("像一噸五宏泰也能一次印出來貼", "zh", "id")
+    system, user = (str(message["content"]) for message in seen[0])
+    assert "pesanan [Customer1] yang 1,5 ton" in system and "像一噸五" + token + "也能" in user and "宏泰" not in user
+
+
+@pytest.mark.parametrize("text,found", [
+    ("像一噸五的也能一次印", True), ("連三噸的宏泰都能一次貼完", True), ("就算下雨也要出貨", True), ("即使停機還是要點檢", True),
+    ("像這樣也可以", False), ("好像也沒有", False), ("監視器錄像也看不到", False), ("連續三天都沒來", False),
+    ("連三天都沒來", False), ("進801就算入庫", False), ("連絡他也沒接", False),
+])
+def test_even_that_one(text, found):
+    """「像一噸五大成也能一次印」 lost its 「就算」 and read like 1.5 tons in all (2026-12-30)."""
+    assert ("X pun ..." in plant_handbook.lines(text, "zh", "id")) is found
+
+
+@pytest.mark.parametrize("text,src,meaning", [
+    ("大成應該英制", "zh", "satuan inci"), ("內銷應該公制", "zh", "satuan milimeter"), ("內銷應該公制", "zh", "pesanan dalam negeri Taiwan"),
+    ("外銷的先包", "zh", "pesanan ekspor"), ("只能用點選ID", "zh", "klik"), ("搜尋是不能列印的", "zh", "pencarian"),
+    ("ukurannya pakai inci", "id", "英制"), ("pakai milimeter", "id", "公制"), ("tgl brp bisa ambil", "id", "tgl = tanggal"),
+])
+def test_what_the_round_label_messages_taught(text, src, meaning):
+    assert meaning in plant_handbook.lines(text, *WAYS[src])
+
+
+def test_the_topic_of_a_chinese_sentence_may_be_the_way_it_is_done():
+    """「搜尋是不能列印的」 became "the search results cannot be printed" (2026-12-30)."""
+    assert "kalau lewat pencarian, tidak bisa mencetak" in plant_handbook.core("zh", "id")
+
+
 # -- what goes with them ----------------------------------------------------
 def test_an_example_comes_with_the_word_it_teaches():
     assert "S: 放了\nT: Sudah di-release." in plant_handbook.examples("那三把放了沒", "zh", "id")

@@ -18,9 +18,10 @@ import re
 from dataclasses import dataclass
 from typing import Dict, Iterable, List, Mapping, Sequence, Tuple
 import factory_terminology
+import line_user_names
 
 
-PRIVACY_BUILD_ID = "2026-10-11.1-typed-name-classification"
+PRIVACY_BUILD_ID = "2026-12-30.1-customers-are-whole-words"
 
 _PLACEHOLDER_RE = re.compile(r"__QG_KEEP_(\d{3})_([0-9A-F]{8})__")
 
@@ -128,7 +129,7 @@ def _collect_matches(
         matches.append((start, end, match.group("value"), "labelled_identifier"))
 
     for literal in _normalise_literals(extra_literals):
-        for match in re.finditer(re.escape(literal), text):
+        for match in line_user_names.name_pattern(literal).finditer(text):
             kind = (literal_kinds or {}).get(literal) or "protected_name"
             matches.append((match.start(), match.end(), literal, kind))
 
@@ -224,17 +225,12 @@ def placeholders_preserved(text: str, envelope: PrivacyEnvelope) -> Tuple[bool, 
 
 def mask_messages(messages: Sequence[Mapping[str, object]], envelope: PrivacyEnvelope) -> List[Dict[str, object]]:
     """Return provider messages with every known literal replaced everywhere."""
-    replacements = sorted(
-        ((literal, placeholder) for placeholder, literal in envelope.mapping.items()),
-        key=lambda item: -len(item[0]),
-    )
     output: List[Dict[str, object]] = []
     for message in messages:
         copied = dict(message)
         content = copied.get("content")
         if isinstance(content, str):
-            for literal, placeholder in replacements:
-                content = content.replace(literal, placeholder)
+            content = mask_known_literals(content, envelope)
             # Few-shot/TM messages can contain private values unrelated to the
             # current source. Mask those too; they never need to be restored in
             # the current answer.
@@ -247,11 +243,13 @@ def mask_messages(messages: Sequence[Mapping[str, object]], envelope: PrivacyEnv
 def mask_known_literals(text: str, envelope: PrivacyEnvelope) -> str:
     """Apply an existing envelope to another local representation of the text."""
     result = str(text or "")
-    for placeholder, literal in sorted(
-        envelope.mapping.items(), key=lambda item: -len(item[1])
-    ):
-        result = result.replace(literal, placeholder)
-    return result
+    placeholders = {literal: placeholder for placeholder, literal in envelope.mapping.items()}
+    if not placeholders:
+        return result
+    # In one pass: a placeholder already put beside a name would hide where the name begins.
+    pattern = "|".join(line_user_names.name_pattern(literal).pattern
+                       for literal in sorted(placeholders, key=len, reverse=True))
+    return re.sub(pattern, lambda match: placeholders[match.group(0)], result)
 
 
 def privacy_summary(envelope: PrivacyEnvelope) -> Dict[str, object]:

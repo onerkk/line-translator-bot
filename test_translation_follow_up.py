@@ -123,6 +123,26 @@ def test_names_codes_units_and_buttons_are_not_untranslated_words(source, answer
     assert follow.untranslated_words(source, answer, src, tgt, names) == []
 
 
+@pytest.mark.parametrize("source,answer,left", [
+    ("AWAS LANTAI LICIN, ADA OLI", "小心 LANTAI 很滑，有油。", ["LANTAI"]),
+    ("BARANG ORISTAR BELUM RELEASE", "ORISTAR 的料還沒 RELEASE。", ["ORISTAR", "RELEASE"]),
+    ("BERAT 35 kg, BELUM RELEASE", "重量 35 kg，還沒 RELEASE。", ["RELEASE"]),
+    ("Awas LANTAI licin", "小心 LANTAI 很滑。", []),                # Capitals inside an ordinary message: a name or a code.
+    ("CYA MATI, ERP DAN MES JUGA", "CYA 停了，ERP 和 MES 也是。", []),
+    (TOKEN + " BELUM OL", TOKEN + " 還沒按 OL。", []),
+])
+def test_a_message_in_capitals_is_checked_like_any_other(source, answer, left):
+    """Until 2026-12-30 such messages were not translated at all, so nobody saw that words could stay behind."""
+    assert follow.untranslated_words(source, answer, "id", "zh", ("CYA",)) == left
+
+
+def test_a_new_customer_in_capitals_is_asked_about_once(model):
+    said = "ORISTAR 的料用完了。"
+    for text in ("BARANG ORISTAR SUDAH HABIS", "BARANG ORISTAR HABIS LAGI"):
+        assert "ORISTAR" in translate(model, text, said, said, src="id", tgt="zh")
+    assert len(model.calls) == 1 and follow.kept_as_name("ORISTAR")
+
+
 @pytest.mark.parametrize("second", [
     "Kencangkan baut dulu, baru nyalakan mesin.",                  # lost the torque
     "Baut.", "", TimeoutError("offline"),

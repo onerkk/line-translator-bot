@@ -1,11 +1,15 @@
+import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 import app
 import line_user_names
+import plant_handbook
+import translation_privacy
 
-
+ROOT = Path(__file__).resolve().parent
 GROUP = "C" + "3" * 32
 ROOM = "R" + "4" * 32
 USER = "U" + "1" * 32
@@ -146,6 +150,40 @@ def test_exact_names_do_not_capture_ordinary_word_fragments(names, name, text, e
     assert app.restore_names(protected, mapping) == text
     if not expected:
         assert protected == text and not mapping
+
+
+# Customers are names too. Until 2026-12-30 they were looked up letter by letter: the customer LE turned
+# TIDAK BOLEH into TIDAK BO[Customer1]H, and OME cut KOMEX in two.
+CUSTOMERS = ["LE", "IM", "OME", "AIK", "NMT", "KOMEX", "MEDIA BAJA", "大成", "宏泰"]
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("TIDAK BOLEH MASUK", []), ("SUDAH DIAMBIL OLEH TIM A", []), ("JANGAN DIABAIKAN", []), ("KOMEXINDO", []),
+    ("KOMEX sudah release", ["KOMEX"]), ("LE belum", ["LE"]), ("請問LE的料", ["LE"]), ("LE、IM先包", ["LE", "IM"]),
+    ("大成LE都要", ["大成", "LE"]), ("宏泰KOMEX先出", ["宏泰", "KOMEX"]), ("TIM MEDIA BAJA, BOLEH", ["MEDIA BAJA"]),
+])
+def test_a_customer_is_a_whole_word_wherever_names_are_hidden(names, monkeypatch, text, expected):
+    monkeypatch.setattr(app, "CUSTOMER_NAMES", CUSTOMERS)
+    found = app.collect_visible_protected_names(text)
+    assert set(found) == set(expected)
+    protected, mapping = app.protect_names(text)
+    assert set(mapping.values()) == set(expected)
+    assert app.restore_names(protected, mapping).replace(" ", "") == text.replace(" ", "")       # 大成 LE都要
+    envelope = translation_privacy.mask_sensitive_text(text, extra_literals=CUSTOMERS, enabled=True)
+    assert set(envelope.mapping.values()) == set(expected)
+    assert translation_privacy.restore_sensitive_text(envelope.masked, envelope) == text
+    # The notes that go with the message hide the same names, and nothing inside a longer word.
+    notes = translation_privacy.mask_known_literals(text + " | BOLEH, TIM, KOMEXINDO", envelope)
+    assert notes == envelope.masked + " | BOLEH, TIM, KOMEXINDO"
+
+
+def test_no_customer_of_the_plant_is_cut_out_of_an_ordinary_word(names, monkeypatch):
+    customers = {name for name in json.loads((ROOT / "storage_data.json").read_text(encoding="utf-8")) if name.isascii()}
+    monkeypatch.setattr(app, "CUSTOMER_NAMES", sorted(customers))
+    words = {key for line in plant_handbook._entries("id") for key in line.keys} | set(app.ID_NORMALIZATION_MAP)
+    assert len(customers) > 20 and len(words) > 250
+    for word in words:
+        assert set(app.collect_visible_protected_names(word.upper())) <= {word.upper()}, word
 
 
 def test_full_name_is_not_split_into_guessed_nicknames(names):

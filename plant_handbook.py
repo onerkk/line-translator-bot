@@ -54,7 +54,7 @@ import unicodedata
 
 import factory_station_catalog
 
-HANDBOOK_BUILD_ID = "2026-12-29.1-looked-up-by-word"
+HANDBOOK_BUILD_ID = "2026-12-30.1-the-topic-may-be-the-way"
 
 # --------------------------------------------------------------------------
 # Shared blocks
@@ -95,7 +95,7 @@ _ZH_ID_OUTPUT = ("<output_rules>\n"
 _ZH_ID_READING = """<how_to_read>
 Do this silently before writing:
 1. Read the whole message, then take it clause by clause: who acts, what action, on what, where, when, and the force of the clause - report (sudah / sedang / belum), request, order, prohibition, question, complaint or warning. Keep that force. A report or a list of findings never becomes an order; "if" never becomes a fact, a fact never becomes "if". A later clause may limit an earlier one.
-2. Chinese leaves out subjects and objects. Take them from the message or <context>. If they stay unclear, stay neutral (yang ini, materialnya, passive). Never invent a person, machine, cause, deadline or punishment.
+2. Chinese puts its topic first without saying how it belongs: it may be the way or the condition, not the object (搜尋是不能列印的 = kalau lewat pencarian, tidak bisa mencetak). It leaves out subjects and objects. Take them from the message or <context>. If they stay unclear, stay neutral (yang ini, materialnya, passive). Never invent a person, machine, cause, deadline or punishment.
 3. Repair typing slips by sound or shape: 在麻煩 / 在被 = 再, 因該 = 應該, 以經 = 已經, 確任 = 確認.
 4. Small words carry the meaning, never drop them: 也 juga, 只 hanya, 才 baru, 還 masih, 先 dulu, 都 semua, 除了 selain, 除非 kecuali, 至少 minimal, 最多 maksimal, 差點 hampir, 不要 / 別 jangan, 不用 tidak perlu, 沒 tidak, 還沒 belum.
 5. Compare your answer with the source once more: every clause, number, name and negation is there, nothing was added.
@@ -137,6 +137,8 @@ _ZH_ID_WORDS = r"""
 出貨 出口 抓貨 退貨 | 出貨 / 抓出貨 pengiriman / mulai diambil untuk pengiriman (the customer named is the owner of the goods, not the person taking them); 趕出貨 = mengejar jadwal pengiriman. A customer that 退貨 (回來) = pelanggan ... mengembalikan barang.
 到站 到料 會到 快到 陸續 到了 料到 還沒到 | 到站 / 到料: sudah tiba (in stock now); 會到, 快到, 陸續到 = akan tiba (bertahap).
 尺寸 偏大 偏小 | 尺寸偏大 / 偏小 describes the steel, not the machine.
+/(?:噸[一二三四五六七八九半]?|\d\s*(?:[tT]|ton))的?\s*\[(?:Customer|Name)/ | A tonnage before a customer's name is the size of that customer's order: 一噸五[Customer1] = pesanan [Customer1] yang 1,5 ton.
+/(?<![好影圖錄畫想很不])像(?![這那素]).{1,24}[也都]|連(?![續線接絡同假結帶環]|[一二兩三四五六七八九十幾\d]+[天日週次晚]).{1,16}[也都]|(?:就算|即使|即便|哪怕).{1,24}[也都還]/ | 像 X 也 ..., 連 X 都 ..., 就算 X 也 ... take X as the extreme case, "even X" = X pun ...: 像兩噸的單也能一次印 = misalnya pesanan 2 ton pun bisa dicetak sekaligus.
 /(?<![經通超不看做去吃用說聽來見講試難記小大])過(?![來去年節敏濾程帳期於分])|沒過|有過/ | 過 / 沒過 (inspection) lolos / tidak lolos; 過磅 ditimbang; 車要過 mau lewat.
 /[\d一二兩三四五六七八九十半]\s*條/ | A size difference in 條 is 0.01 mm each (2條 = 0.02 mm).
 /[不別沒能會敢在]動|動不了/ | 不能動: a machine that stopped = tidak bisa jalan; one you must leave alone (repair, danger) = jangan dioperasikan.
@@ -188,7 +190,7 @@ _ZH_ID_LIST = r"""
 TAG / 掛牌 / 吊牌 = TAG; 塑膠牌 tag plastik; [上鎖] 上鎖掛牌 (repair) kunci dan pasang tanda peringatan (LOTO); 補印 cetak ulang; [/貼.{0,2}反|反.{0,2}貼/] 貼反 tertempel terbalik; 吊帶 tali angkat; 歐規吊帶 / 歐規 tali angkat standar Eropa; 棉繩 tali katun;
 處長 kepala divisi; 班長 ketua shift; 主管 atasan; 交班 / 交接 serah terima shift;
 遞延 material yang pengirimannya tertunda; 藍底 berlatar biru di sistem; 這批 batch ini; 爐號 nomor heat;
-供查核 / 備查 untuk pemeriksaan nanti; 外稽 auditor eksternal; 手打 input manual; [/磅秤|電子秤/] 磅秤收集 data berat diambil langsung dari timbangan; 實重 berat aktual; 粗拋 poles kasar;
+英制 (of a size) satuan inci; 公制 (of a size) satuan milimeter; 內銷 pesanan dalam negeri Taiwan; 外銷 pesanan ekspor; 點選 / 點擊 klik; 搜尋 (in the program) pencarian; 供查核 / 備查 untuk pemeriksaan nanti; 外稽 auditor eksternal; 手打 input manual; [/磅秤|電子秤/] 磅秤收集 data berat diambil langsung dari timbangan; 實重 berat aktual; 粗拋 poles kasar;
 台車 troli; 天車 / 吊車 crane; 料架 rak material; U型架 rak berbentuk U; [/(?<!循)環(?![境保節])/] 套環 / 保護環 Cincin Pelindung; 保護套 selubung pelindung; 夾靠 dudukan penjepit batang; 鐵屎 / 鐵屑 serpihan besi; [/夾.{0,3}手|手.{0,4}夾|夾點/] 夾點 / 會夾手的地方 titik jepit; [/護[網蓋罩]/] 護網 / 護蓋 pelindung mesin; [監視] 監視器 CCTV; 電腦手 operator komputer; 線外 di luar lini; 儲運 bagian pergudangan dan transportasi; 廠務 Bagian Umum Pabrik; 修護 bagian maintenance (the unit that repairs the plant's machines); 安衛 / 工安 K3; 品保 QA; 檢驗 pemeriksaan (as a station: inspeksi); [洗槽] 清洗槽 tangki pencucian;
 早上 pagi (earlier today: tadi pagi); 中午 siang; 下午 sore (1-2點 siang); 晚上 malam; 等等 / 晚點 nanti; 剛剛 / 剛才 barusan / tadi; 早班 shift pagi; 中班 shift tengah; [小夜] 小夜班 shift sore; [晚班 夜班 大夜] 晚班 / 夜班 / 大夜班 shift malam
 """
@@ -289,12 +291,12 @@ tali | tali baja around a bundle 鋼帶, of a crane 鋼索.
 """
 
 _ID_ZH_LIST = r"""
-gk / ga / gak / nggak / ngga / ndak / tdk = tidak; blm / blom = belum; udh / udah / sdh / dah = sudah; yg = yang; dgn = dengan; krn / karna = karena; klo / kalo = kalau; jgn = jangan; tlg = tolong; bs = bisa; hrs = harus; lg = lagi; skrg = sekarang; bsk = besok; kmrn = kemarin; brp = berapa; gmn = bagaimana; knp = kenapa; dmn = di mana; msh = masih; smp / sampe = sampai; aja = saja; org = orang; brg = barang; bhn = bahan; msn = mesin; mlm = malam; dlu = dulu; jg = juga; tp = tapi; dr = dari; pke = pakai; mksh = terima kasih; gpp = tidak apa-apa;
+gk / ga / gak / nggak / ngga / ndak / tdk = tidak; blm / blom = belum; udh / udah / sdh / dah = sudah; yg = yang; dgn = dengan; krn / karna = karena; klo / kalo = kalau; jgn = jangan; tlg = tolong; bs = bisa; hrs = harus; lg = lagi; skrg = sekarang; bsk = besok; kmrn = kemarin; brp = berapa; gmn = bagaimana; knp = kenapa; dmn = di mana; msh = masih; smp / sampe = sampai; aja = saja; org = orang; brg = barang; bhn = bahan; msn = mesin; mlm = malam; dlu = dulu; jg = juga; tp = tapi; dr = dari; pke = pakai; mksh = terima kasih; gpp = tidak apa-apa; tgl = tanggal; btg = batang; plg = pulang; sy = saya; utk = untuk; mnt = menit;
 hampir 差點 / 快要; masih 還; baru 剛 / 才, after a noun 新的; mau 要 / 想 / 快要; saja 就好 / 只; kok 怎麼; [/\bkan\b/] kan 不是 ... 嗎;
 tag / label 標籤 or TAG; [tag_plastik] tag plastik 塑膠牌; troli 台車; [ujung tengah belakang /(?<!minggu\s)(?<!bulan\s)(?<!tahun\s)\bdepan/] of a bar: ujung 端部, depan 前端, tengah 中間, belakang 後端; kurang 少 / 不夠, kurang + adjective 不太; lebih 多 / 超過, lebih + adjective 更; selisih 相差; sisa / tinggal 剩, tinggal di + place 住;
 bengkok 彎; [bulat] tidak bulat 不圓; [lurus] tidak lurus 不直; lecet / gores 刮傷; penyok 凹; karat 生鏽; retak 裂; kasar 粗糙; garis 線痕; [titik bintik] titik hitam 黑點; hitam 發黑 (steel); cacat 不良; berminyak 有油; kotor 髒;
 putus 斷了; lepas 掉了 / 鬆脫; macet / nyangkut 卡住; bocor 漏 (油 / 水), ban bocor 爆胎; error 異常 / 故障;
-gerinda / grinding 研磨, batu gerinda 砂輪; amplas 砂帶 / 砂紙; poles / polishing 拋光; roda 輪; potong 切斷, gaji dipotong 被扣薪水; kupas / peeling 削皮; cuci 清洗 (steel); [bersih] dibersihkan 清理; [pembersih] minyak pembersih 清洗劑; [cat] cat, kasih warna cat 噴漆; cincin 套環, on a finger 戒指; kondom / selubung (on goods) 保護套; timbang 秤重; angin 風壓 / 空氣; oli 油; laser (on the line) 雷射測徑儀;
+gerinda / grinding 研磨, batu gerinda 砂輪; amplas 砂帶 / 砂紙; poles / polishing 拋光; roda 輪; potong 切斷, gaji dipotong 被扣薪水; kupas / peeling 削皮; cuci 清洗 (steel); [bersih] dibersihkan 清理; [pembersih] minyak pembersih 清洗劑; [cat] cat, kasih warna cat 噴漆; cincin 套環, on a finger 戒指; kondom / selubung (on goods) 保護套; timbang 秤重; [inci] satuan inci 英制; [milimeter] satuan milimeter 公制; angin 風壓 / 空氣; oli 油; laser (on the line) 雷射測徑儀;
 pulang 下班 / 回去; naik 上升 / 上去; turun 下降 / 下來;
 lembur 加班; libur 放假 / 休假; cuti 請假 / 特休 (cuti tahunan 特休, cuti sakit 病假); izin 請假 / 報備; gajian 發薪水; asrama / mess 宿舍; [kartu] kartu makan 餐卡; berobat 看醫生;
 QC / QA 品保; K3 安衛; kantor 辦公室; tutup buku 抓帳 / 關帳; [mendesak urgent] work order mendesak 急單; [pemasukan] pemasukan gudang 入庫量;

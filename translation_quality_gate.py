@@ -46,7 +46,7 @@ logger = logging.getLogger(__name__)
 
 # Deployment contract: app.py verifies this exact build at startup.
 QUALITY_GATE_API_VERSION = 28
-QUALITY_GATE_BUILD_ID = "2026-10-13.1-source-owned-chat-operations"
+QUALITY_GATE_BUILD_ID = "2026-12-30.1-a-single-letter-is-a-label"
 
 # ASCII placeholders survive all three providers more reliably than decorative
 # Unicode brackets.  The hash prevents accidental collision with ordinary text.
@@ -1128,6 +1128,10 @@ def _target_zh_language_purity_issues(
             continue
         if upper in allowed or _looks_like_technical_identifier(token):
             continue
+        if len(token) == 1 and token.isupper():         # A 班, R 角: a label from the message, never a word.
+            times = lambda value: [t.casefold() for t, _s, _e in _latin_tokens(value)].count(folded)
+            if times(candidate) <= times(source):
+                continue
         if _probable_source_proper_name(token, source, src_lang):
             continue
 
