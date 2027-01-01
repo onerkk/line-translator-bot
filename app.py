@@ -165,6 +165,7 @@ import line_translation_delivery as line_delivery_module
 import line_factory_features
 import line_quick_reply
 import line_api_transport
+import keep_awake
 import line_reply_window
 import webhook_runtime
 from durable_workers import WorkerPool
@@ -251,7 +252,7 @@ _ZIP_UPDATE_LOCK = threading.Lock()
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-VERSION = "v3.62.1-even-that-order-2026-12-30"
+VERSION = "v3.62.2-stays-awake-2027-01-01"
 
 # v3.9.57: 啟動時偵測 gunicorn worker 數量,非 1 就警告
 # multi-worker 是群組漏顯示/設定不同步/費用偏低的根因
@@ -1374,6 +1375,7 @@ dm_known_users = {}
 
 # Bot start time for uptime tracking
 bot_start_time = time.time()
+_KEEP_AWAKE = keep_awake.KeepAwake()
 
 # Stats counters (resets on restart — Render free tier)
 bot_stats = {
@@ -20233,6 +20235,7 @@ def handle_message(event):
                 _lines.append(f"這段時間 {sum(_v['priced'] for _v in _spent)} 則的 AI 費用合計約 "
                               f"NT${sum(_v['twd'] for _v in _spent):.2f}（含手冊暫存費；伺服器重啟後重算）。")
             _lines.append("P95 表示 95% 的樣本在這個時間內完成。")
+            _lines.append(_KEEP_AWAKE.line(bot_start_time))
             with ApiClient(configuration) as api_client:
                 MessagingApi(api_client).reply_message(ReplyMessageRequest(
                     reply_token=event.reply_token, messages=[TextMessage(text="\n".join(_lines))]))
@@ -35351,6 +35354,8 @@ def api_admin_translation_log_mark_wrong():
 
 @app.route("/health", methods=["GET"])
 def health():
+    if has_request_context():
+        _KEEP_AWAKE.visit(request.headers.get("User-Agent"))
     return {
         "status": "ok",
         "version": VERSION,
@@ -35385,6 +35390,7 @@ def health():
         "factory_measurement_semantics": factory_measurement_semantics_module.health(),
         "final_delivery_guard": _FINAL_DELIVERY_GUARD_BUILD_ID,
         "uptime": int(time.time() - bot_start_time),
+        "keep_awake": _KEEP_AWAKE.report(),
     }
 
 
@@ -38353,6 +38359,7 @@ def _start_worker_services():
         ("scheduled-reminders", _start_reminders),
         ("learning", lambda: _BG_POST_EXECUTOR.submit(_bootstrap_translation_learning)),
         ("snapshots", db_snapshot.start_autosnapshot),
+        ("keep-awake", _KEEP_AWAKE.start),
     ):
         try:
             start()

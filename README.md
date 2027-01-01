@@ -168,6 +168,18 @@ railway up
 5. 在 Environment 頁面加入三個環境變數
 6. 部署完成後取得網址
 
+#### 免費方案會睡著，要讓它醒著
+
+Render 免費方案 15 分鐘沒有外面的連線就關機，再開要約 1 分鐘；LINE 只等 2 秒，所以**叫醒它的那一則訊息會整則漏翻**。三道防線，前兩道有一道在就不會睡：
+
+1. **外部喚醒**：在 [cron-job.org](https://console.cron-job.org) 或 UptimeRobot 設定每 5 分鐘打開一次 `https://你的網址/health`。主機自己重開機後，也靠它叫醒。
+2. **自己喚醒**（`keep_awake.py`）：在 Render 上每 10 分鐘連一次自己的網址，不用設定。環境變數 `KEEP_AWAKE=0` 可以關掉。
+3. **LINE 補送**：LINE Developers Console → 頻道 → Messaging API → 打開「Webhook redelivery」。真的漏接時 LINE 會再送一次，程式會翻譯，也不會重複回。預設是關的。
+
+`/速度` 最後一行會寫伺服器連續運作多久、外部喚醒幾分鐘前來過。
+
+免費時數是**整個 workspace 共用每月 750 小時**，一個服務全天醒著就要 744 小時。同時讓兩個免費服務全天醒著，月中就會用完，全部停到下個月。
+
 ### 方法三：本地測試（用 ngrok）
 
 ```bash
@@ -259,6 +271,7 @@ line-translator-bot/
 ├── plant_handbook.py           # 工廠翻譯手冊：共通規則，和用到那個字才送的詞義、例句
 ├── translation_brief.py        # 組合一則訊息要送的內容：詞庫、相近修正、前後對話、代號
 ├── translation_follow_up.py    # 譯文沒翻完或又出現審核過的錯誤時，請模型補一次
+├── keep_awake.py               # 免費主機不睡著：定時連自己、記錄外部喚醒有沒有來
 ├── ai_provider.py              # OpenAI／Claude／Gemini 呼叫、快取、備援
 ├── translation_exam.json       # 253 句驗收題（不可抄進手冊）
 ├── glossary_data.json          # 全廠固定詞
